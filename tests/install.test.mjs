@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -55,6 +55,10 @@ function withStubOnPath(t, name) {
 }
 
 const guardCommand = (clone, tool) => `node "${posix(clone)}/.agents/hooks/git-guard/git-guard.mjs" --tool ${tool}`;
+const nudgeCommand = (clone, tool, name = "audit") => `node "${posix(clone)}/.agents/hooks/${name}-nudge/${name}-nudge.mjs" --tool ${tool}`;
+const modeCommand = (clone, tool) => nudgeCommand(clone, tool, "mode");
+// The mode nudge is essential, so --no-optional adds it too, and fires after /clear and /compact.
+const modeEntry = (clone) => ({ matcher: "startup|clear|compact", hooks: [{ type: "command", command: modeCommand(clone, "claude"), timeout: 5 }] });
 const ATTRIBUTION_OFF = { commit: "", pr: "", sessionUrl: false };
 const GUARD_RELATIVE = "node .agents/hooks/git-guard/git-guard.mjs";
 
@@ -355,12 +359,12 @@ test("a dangling link of the user's own, in the skills or agents folder, is left
   assert.match(result.stdout, /Left broken links the installer has no record of, in .*agents: my-agent\.md\./);
 });
 
-test("an existing settings.json that already has the hook and attribution is left byte for byte", (t) => {
+test("an existing settings.json that already has the hook, the mode nudge and attribution is left byte for byte", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);
   const claude = join(home, ".claude");
   mkdirSync(claude);
-  writeJson(join(claude, "settings.json"), { model: "opus", attribution: ATTRIBUTION_OFF, hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: guardCommand(clone, "claude") }] }] } });
+  writeJson(join(claude, "settings.json"), { model: "opus", attribution: ATTRIBUTION_OFF, hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: guardCommand(clone, "claude") }] }], SessionStart: [modeEntry(clone)] } });
   const before = readFileSync(join(claude, "settings.json"), "utf8");
   assert.equal(claudeHome(clone, home, "--no-optional").status, 0);
   assert.equal(readFileSync(join(claude, "settings.json"), "utf8"), before);
@@ -512,7 +516,7 @@ test("an earlier no to the git-guard hook is honoured under --no-optional", (t) 
   mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
   writeJson(answersFile(home), { gitGuard: false });
   assert.equal(claudeHome(clone, home, "--no-optional").status, 0);
-  assert.deepEqual(readJson(join(claude, "settings.json")), { attribution: ATTRIBUTION_OFF });
+  assert.deepEqual(readJson(join(claude, "settings.json")), { attribution: ATTRIBUTION_OFF, hooks: { SessionStart: [modeEntry(clone)] } });
 });
 
 test("an existing settings.json without attribution gets it under --no-optional, and a fresh one gets it too", (t) => {
@@ -840,7 +844,6 @@ test("samePath treats a trailing slash, and on Windows a case difference, as the
 
 // ---- the weekly dependency-audit nudge ----
 
-const nudgeCommand = (clone, tool, name = "audit") => `node "${posix(clone)}/.agents/hooks/${name}-nudge/${name}-nudge.mjs" --tool ${tool}`;
 const diskCommand = (clone, tool) => nudgeCommand(clone, tool, "disk");
 const diskEntry = (clone) => ({ matcher: "startup", hooks: [{ type: "command", command: diskCommand(clone, "claude"), timeout: 5 }] });
 const sessionStartCommands = (settings) => (settings.hooks?.SessionStart ?? []).flatMap((entry) => entry.hooks.map((hook) => hook.command));
@@ -854,26 +857,28 @@ test("Claude Code gets the nudge as a SessionStart hook once, beside the user's 
   writeJson(join(claude, "settings.json"), { hooks: { SessionStart: [mine] } });
   for (let i = 0; i < 2; i++) assert.equal(claudeHome(clone, home, "--yes", "--no-codegraph").status, 0);
   const settings = readJson(join(claude, "settings.json"));
-  assert.deepEqual(sessionStartCommands(settings), ["echo hello", nudgeCommand(clone, "claude"), diskCommand(clone, "claude")]);
+  assert.deepEqual(sessionStartCommands(settings), ["echo hello", nudgeCommand(clone, "claude"), diskCommand(clone, "claude"), modeCommand(clone, "claude")]);
   assert.deepEqual(settings.hooks.SessionStart[1], { matcher: "startup", hooks: [{ type: "command", command: nudgeCommand(clone, "claude"), timeout: 5 }] });
   assert.deepEqual(settings.hooks.SessionStart[2], diskEntry(clone));
+  assert.deepEqual(settings.hooks.SessionStart[3], modeEntry(clone));
   assert.ok(hookCommands(settings).includes(guardCommand(clone, "claude")), "the git guard is still added");
 });
 
-test("a run without a terminal adds the nudge by default; --no-optional and --no-audit-nudge leave it out, and the no is remembered", (t) => {
+test("a run without a terminal adds the nudges by default; --no-optional keeps only the mode nudge, a --no-*-nudge leaves its nudge out, and the no is remembered", (t) => {
   const clone = makeFixtureClone(t);
   const byDefault = freshDir(t);
   assert.equal(claudeHome(clone, byDefault, "--no-rtk", "--no-codegraph").status, 0);
-  assert.deepEqual(sessionStartCommands(readJson(join(byDefault, ".claude", "settings.json"))), [nudgeCommand(clone, "claude"), diskCommand(clone, "claude")]);
+  assert.deepEqual(sessionStartCommands(readJson(join(byDefault, ".claude", "settings.json"))), [nudgeCommand(clone, "claude"), diskCommand(clone, "claude"), modeCommand(clone, "claude")]);
 
   const core = freshDir(t);
   assert.equal(claudeHome(clone, core, "--no-optional").status, 0);
-  assert.equal(readJson(join(core, ".claude", "settings.json")).hooks.SessionStart, undefined);
+  assert.deepEqual(readJson(join(core, ".claude", "settings.json")).hooks.SessionStart, [modeEntry(clone)]);
 
   const declined = freshDir(t);
-  assert.equal(claudeHome(clone, declined, "--no-audit-nudge", "--no-disk-nudge", "--no-rtk", "--no-codegraph").status, 0);
+  assert.equal(claudeHome(clone, declined, "--no-audit-nudge", "--no-disk-nudge", "--no-mode-nudge", "--no-rtk", "--no-codegraph").status, 0);
   assert.equal(answers(declined).auditNudge, false);
   assert.equal(answers(declined).diskNudge, false);
+  assert.equal(answers(declined).modeNudge, false);
   assert.equal(claudeHome(clone, declined).status, 0, "a later run without the flag");
   assert.equal(readJson(join(declined, ".claude", "settings.json")).hooks.SessionStart, undefined);
 });
@@ -885,10 +890,12 @@ test("a nudge entry from an earlier clone is re-pointed at this one, even under 
   mkdirSync(claude);
   const old = 'node "C:/old/.agents/hooks/audit-nudge/audit-nudge.mjs" --tool claude';
   const oldDisk = 'node "C:/old/.agents/hooks/disk-nudge/disk-nudge.mjs" --tool claude';
-  writeJson(join(claude, "settings.json"), { hooks: { SessionStart: [{ matcher: "startup", hooks: [{ type: "command", command: old, timeout: 9 }, { type: "command", command: oldDisk, timeout: 9 }] }] } });
+  const oldMode = 'node "C:/old/.agents/hooks/mode-nudge/mode-nudge.mjs" --tool claude';
+  const hooks = (...commands) => commands.map((command) => ({ type: "command", command, timeout: 9 }));
+  writeJson(join(claude, "settings.json"), { hooks: { SessionStart: [{ matcher: "startup", hooks: hooks(old, oldDisk, oldMode) }] } });
   assert.equal(claudeHome(clone, home, "--no-optional").status, 0);
   const settings = readJson(join(claude, "settings.json"));
-  assert.deepEqual(settings.hooks.SessionStart, [{ matcher: "startup", hooks: [{ type: "command", command: nudgeCommand(clone, "claude"), timeout: 9 }, { type: "command", command: diskCommand(clone, "claude"), timeout: 9 }] }]);
+  assert.deepEqual(settings.hooks.SessionStart, [{ matcher: "startup", hooks: hooks(nudgeCommand(clone, "claude"), diskCommand(clone, "claude"), modeCommand(clone, "claude")) }]);
 });
 
 test("Cursor, Copilot and Antigravity get the nudge in their own session-start shape, once, keeping the rest", (t) => {
@@ -900,7 +907,7 @@ test("Cursor, Copilot and Antigravity get the nudge in their own session-start s
   for (let i = 0; i < 2; i++) assert.equal(global(clone, home, ...tools).status, 0);
 
   const cursor = readJson(join(home, ".cursor", "hooks.json"));
-  assert.deepEqual(cursor.hooks.sessionStart, [{ command: "./mine.sh" }, { command: nudgeCommand(clone, "cursor"), timeout: 5 }, { command: diskCommand(clone, "cursor"), timeout: 5 }]);
+  assert.deepEqual(cursor.hooks.sessionStart, [{ command: "./mine.sh" }, { command: nudgeCommand(clone, "cursor"), timeout: 5 }, { command: diskCommand(clone, "cursor"), timeout: 5 }, { command: modeCommand(clone, "cursor"), timeout: 5 }]);
   assert.equal(cursor.hooks.beforeShellExecution[0].command, guardCommand(clone, "cursor"));
 
   const copilot = readJson(join(home, ".copilot", "hooks", "audit-nudge.json"));
@@ -908,11 +915,14 @@ test("Cursor, Copilot and Antigravity get the nudge in their own session-start s
   assert.deepEqual(copilot, { version: 1, hooks: { sessionStart: [{ type: "command", bash: command, powershell: command, timeoutSec: 5 }] } });
   const diskCopilot = diskCommand(clone, "copilot");
   assert.deepEqual(readJson(join(home, ".copilot", "hooks", "disk-nudge.json")), { version: 1, hooks: { sessionStart: [{ type: "command", bash: diskCopilot, powershell: diskCopilot, timeoutSec: 5 }] } });
+  const modeCopilot = modeCommand(clone, "copilot");
+  assert.deepEqual(readJson(join(home, ".copilot", "hooks", "mode-nudge.json")), { version: 1, hooks: { sessionStart: [{ type: "command", bash: modeCopilot, powershell: modeCopilot, timeoutSec: 5 }] } });
   assert.equal(readJson(join(home, ".copilot", "hooks", "git-guard.json")).hooks.sessionStart, undefined, "the guard's file stays the guard's");
 
   const antigravity = readJson(join(home, ".gemini", "config", "hooks.json"));
   assert.deepEqual(antigravity["audit-nudge"], { SessionStart: [{ type: "command", command: nudgeCommand(clone, "antigravity"), timeout: 5 }] });
   assert.deepEqual(antigravity["disk-nudge"], { SessionStart: [{ type: "command", command: diskCommand(clone, "antigravity"), timeout: 5 }] });
+  assert.deepEqual(antigravity["mode-nudge"], { SessionStart: [{ type: "command", command: modeCommand(clone, "antigravity"), timeout: 5 }] });
   assert.equal(antigravity["git-guard"].PreToolUse[0].hooks[0].command, guardCommand(clone, "antigravity"));
 });
 
@@ -926,7 +936,7 @@ test("--no-audit-nudge takes out only the nudge's own hook from a group the user
   writeJson(join(claude, "settings.json"), { hooks: { SessionStart: [{ matcher: "startup", hooks: [nudgeHook, mine] }, { matcher: "startup", hooks: [nudgeHook] }] } });
   mkdirSync(join(home, ".gemini", "config"), { recursive: true });
   writeJson(join(home, ".gemini", "config", "hooks.json"), { "audit-nudge": { SessionStart: [{ hooks: [{ ...nudgeHook }, { type: "command", command: "./mine.sh" }] }] } });
-  const result = global(clone, home, "--tool", "claude", "--tool", "antigravity", "--no-audit-nudge", "--no-disk-nudge", "--no-rtk", "--no-codegraph");
+  const result = global(clone, home, "--tool", "claude", "--tool", "antigravity", "--no-audit-nudge", "--no-disk-nudge", "--no-mode-nudge", "--no-rtk", "--no-codegraph");
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readJson(join(claude, "settings.json")).hooks.SessionStart, [{ matcher: "startup", hooks: [mine] }]);
   assert.deepEqual(readJson(join(home, ".gemini", "config", "hooks.json"))["audit-nudge"], { SessionStart: [{ hooks: [{ type: "command", command: "./mine.sh" }] }] });
@@ -953,8 +963,8 @@ test("--no-disk-nudge takes out only the disk nudge, everywhere, and records the
   assert.equal(global(clone, home, "--no-rtk", "--no-codegraph").status, 0);
   const result = global(clone, home, "--no-disk-nudge", "--no-rtk", "--no-codegraph");
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(sessionStartCommands(readJson(join(home, ".claude", "settings.json"))), [nudgeCommand(clone, "claude")]);
-  assert.deepEqual(readJson(join(home, ".cursor", "hooks.json")).hooks.sessionStart, [{ command: nudgeCommand(clone, "cursor"), timeout: 5 }]);
+  assert.deepEqual(sessionStartCommands(readJson(join(home, ".claude", "settings.json"))), [nudgeCommand(clone, "claude"), modeCommand(clone, "claude")]);
+  assert.deepEqual(readJson(join(home, ".cursor", "hooks.json")).hooks.sessionStart, [{ command: nudgeCommand(clone, "cursor"), timeout: 5 }, { command: modeCommand(clone, "cursor"), timeout: 5 }]);
   assert.ok(!existsSync(join(home, ".copilot", "hooks", "disk-nudge.json")), "Copilot's disk nudge file is deleted");
   assert.ok(existsSync(join(home, ".copilot", "hooks", "audit-nudge.json")));
   const antigravity = readJson(join(home, ".gemini", "config", "hooks.json"));
@@ -962,7 +972,7 @@ test("--no-disk-nudge takes out only the disk nudge, everywhere, and records the
   assert.ok(antigravity["audit-nudge"]);
   assert.equal(answers(home).diskNudge, false);
   assert.equal(global(clone, home, "--no-rtk", "--no-codegraph").status, 0);
-  assert.deepEqual(sessionStartCommands(readJson(join(home, ".claude", "settings.json"))), [nudgeCommand(clone, "claude")], "the remembered no keeps it out");
+  assert.deepEqual(sessionStartCommands(readJson(join(home, ".claude", "settings.json"))), [nudgeCommand(clone, "claude"), modeCommand(clone, "claude")], "the remembered no keeps it out");
 });
 
 test("--no-audit-nudge takes an installed nudge out of every tool's file, keeps the rest, and records the no", (t) => {
@@ -970,11 +980,11 @@ test("--no-audit-nudge takes an installed nudge out of every tool's file, keeps 
   const home = freshDir(t);
   assert.equal(global(clone, home, "--no-rtk", "--no-codegraph").status, 0);
   const claudeSettings = join(home, ".claude", "settings.json");
-  assert.deepEqual(sessionStartCommands(readJson(claudeSettings)), [nudgeCommand(clone, "claude"), diskCommand(clone, "claude")]);
+  assert.deepEqual(sessionStartCommands(readJson(claudeSettings)), [nudgeCommand(clone, "claude"), diskCommand(clone, "claude"), modeCommand(clone, "claude")]);
   const copilotNudge = join(home, ".copilot", "hooks", "audit-nudge.json");
   assert.ok(existsSync(copilotNudge));
 
-  const result = global(clone, home, "--no-audit-nudge", "--no-disk-nudge", "--no-rtk", "--no-codegraph");
+  const result = global(clone, home, "--no-audit-nudge", "--no-disk-nudge", "--no-mode-nudge", "--no-rtk", "--no-codegraph");
   assert.equal(result.status, 0, result.stderr);
   const settings = readJson(claudeSettings);
   assert.equal(settings.hooks.SessionStart, undefined);
@@ -990,4 +1000,104 @@ test("--no-audit-nudge takes an installed nudge out of every tool's file, keeps 
 
   assert.equal(global(clone, home, "--no-rtk", "--no-codegraph").status, 0);
   assert.equal(readJson(claudeSettings).hooks.SessionStart, undefined, "the remembered no keeps it out");
+});
+
+// ---- the mode (AGENTS.md, Modes) ----
+
+const modeFileIn = (dir) => join(dir, ".agents", "mode.json");
+const machineModeIn = (home) => join(home, ".config", "agent-config", "mode.json");
+
+test("--project --mode writes the project's mode and copies the resolver the guard reads it with", (t) => {
+  const clone = makeFixtureClone(t);
+  const dir = freshDir(t);
+  const result = project(clone, dir, "--tool", "claude", "--mode", "poc");
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" });
+  assert.ok(existsSync(join(dir, ".agents", "hooks", "mode.mjs")));
+  assert.match(result.stdout, /Set the project's mode to poc/);
+  assert.doesNotMatch(result.stdout, /copy does not/, "no trunk to land on outside a repository");
+
+  assert.equal(project(clone, dir, "--tool", "claude").status, 0, "a run without --mode");
+  assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" }, "keeps the mode");
+  assert.equal(project(clone, dir, "--tool", "claude", "--mode", "enterprise").status, 0);
+  assert.deepEqual(readJson(modeFileIn(dir)), { mode: "enterprise" }, "--mode changes it");
+});
+
+test("--project into a folder inside a repository writes the mode at the repository's root, where it is read", (t) => {
+  const clone = makeFixtureClone(t);
+  const repo = freshDir(t);
+  mkdirSync(join(repo, ".git"));
+  const sub = join(repo, "packages", "app");
+  mkdirSync(sub, { recursive: true });
+  const result = project(clone, sub, "--tool", "claude", "--mode", "poc");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /is inside the repository at .*: its mode lives at the root/);
+  assert.deepEqual(readJson(modeFileIn(repo)), { mode: "poc" });
+  assert.ok(!existsSync(modeFileIn(sub)));
+});
+
+test("in a repository, every run says how to land a mode trunk does not have yet, until it lands", (t) => {
+  const clone = makeFixtureClone(t);
+  const repo = freshDir(t);
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "t");
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  const first = project(clone, repo, "--tool", "claude", "--mode", "poc");
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /says poc, but main's copy does not: commit it on main\. Until then, the mode on main applies/);
+  assert.match(project(clone, repo, "--tool", "claude").stdout, /says poc, but main's copy does not/, "a re-run still says it");
+  git("add", ".agents/mode.json");
+  git("commit", "-q", "-m", "mode");
+  assert.doesNotMatch(project(clone, repo, "--tool", "claude").stdout, /copy does not/);
+});
+
+test("poc is never the machine default: --global --mode poc fails before anything is touched", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const result = claudeHome(clone, home, "--mode", "poc");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /poc is set per project \(--project\), never as the machine default/);
+  assert.deepEqual(readdirSync(home), []);
+});
+
+test("a mode file that names no mode is reported, and --mode replaces it", (t) => {
+  const clone = makeFixtureClone(t);
+  const dir = freshDir(t);
+  mkdirSync(join(dir, ".agents"));
+  writeFileSync(modeFileIn(dir), '{"mode":"POC"}');
+  const result = project(clone, dir, "--tool", "claude");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /holds "POC", not a mode it can set, so startup applies until it is fixed/);
+  assert.equal(project(clone, dir, "--tool", "claude", "--mode", "poc").status, 0);
+  assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" });
+});
+
+test("without --mode or a terminal nothing is written, and the run says startup applies", (t) => {
+  const clone = makeFixtureClone(t);
+  const dir = freshDir(t);
+  const result = project(clone, dir, "--tool", "claude");
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!existsSync(modeFileIn(dir)));
+  assert.match(result.stdout, /No file sets the project's mode, so startup applies; --mode <poc\|startup\|enterprise> sets it/);
+
+  const home = freshDir(t);
+  const global_ = claudeHome(clone, home, "--no-optional");
+  assert.equal(global_.status, 0, global_.stderr);
+  assert.ok(!existsSync(machineModeIn(home)));
+  assert.match(global_.stdout, /No file sets this machine's default mode, so startup applies/);
+});
+
+test("--global --mode writes the machine's default, and an unknown mode fails before anything is touched", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  assert.equal(claudeHome(clone, home, "--no-optional", "--mode", "enterprise").status, 0);
+  assert.deepEqual(readJson(machineModeIn(home)), { mode: "enterprise" });
+
+  const untouched = freshDir(t);
+  const bad = claudeHome(clone, untouched, "--mode", "relaxed");
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /Unknown mode relaxed\. Known: poc, startup, enterprise/);
+  assert.deepEqual(readdirSync(untouched), []);
 });

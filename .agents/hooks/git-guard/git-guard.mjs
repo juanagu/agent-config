@@ -5,6 +5,9 @@
 //   - no commit, merge, rebase, cherry-pick, revert or am while on trunk
 //   - no push straight to trunk, no force-push to or deletion of it, no bare push from a branch whose
 //     upstream is trunk (it lands there under push.default=upstream)
+//   - in a repo whose mode is poc (../mode.mjs, AGENTS.md → Modes; only the mode file committed on
+//     trunk counts) the two rules above allow commits and plain pushes on trunk; deleting it (`:main`
+//     included) and rewriting it (a force, `+`, --mirror, --prune) stay blocked, and so does the rest
 //   - no --no-verify, commit -n, or a -c override that disables hooks or signing
 //   - no branch switch in a checkout listed in ~/.config/agent-config/git-guard.json (it serves a dev
 //     server), `gh pr checkout` and `git stash branch` included, and no stash push (a bare `git stash`
@@ -47,6 +50,12 @@ const GH_VALUE_FLAGS = new Set(["-R", "--repo", "-b", "--branch"]);
 const CREATE_FLAGS = new Set(["-b", "-B", "-c", "-C", "--orphan"]);
 const DISABLING_CONFIG = /^(core\.hookspath|commit\.gpgsign|gpg\.)/i;
 const DEFAULT_TRUNKS = ["main", "master"];
+// Loaded rather than imported: without the file (an older project install) every repo is startup,
+// so a missing mode never relaxes a rule.
+const modes = await import("../mode.mjs").catch(() => null);
+// The mode's git reads end well inside the shortest hook timeout registered (15 s); past it the
+// mode is unreadable, which keeps trunk guarded.
+const MODE_BUDGET_MS = 8000;
 
 function git(dir, args) {
   return execFileSync("git", ["-C", dir, ...args], {
@@ -146,21 +155,47 @@ function isHead(ref) {
   return ref === "HEAD" || ref === "@" || /^(HEAD|@)[~^]/.test(ref);
 }
 
-function pushReason(rest, onTrunk, trunk, upstream) {
+// True when a refspec's destination is trunk, a glob included (`refs/heads/*:refs/heads/*`).
+function landsOn(ref, trunk) {
+  const dst = destinationOf(ref);
+  if (!dst.includes("*")) return dst === trunk;
+  const glob = new RegExp(`^${dst.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+  return glob.test(trunk) || glob.test(`refs/heads/${trunk}`);
+}
+
+// `:main` pushes nothing to main, which deletes it.
+const deletesBy = (ref, trunk) => ref.replace(/^\+/, "").startsWith(":") && landsOn(ref, trunk);
+
+// `isTrunkOpen()`: the repo is a poc, so a plain push may land on trunk. Deleting it, or rewriting
+// it (a force, a `+` refspec, --mirror, --prune), may not, in any mode. Asked only when the push
+// reaches trunk, since it reads git.
+function pushReason(rest, onTrunk, trunk, upstream, isTrunkOpen) {
   const refs = positionals(rest);
-  const named = refs.some((a) => destinationOf(a) === trunk || (isHead(a) && onTrunk));
-  if (rest.includes("--delete") || rest.includes("-d")) {
-    return named ? `Deleting the remote ${trunk} isn't allowed.` : null;
-  }
-  const everything = rest.includes("--all") || rest.includes("--mirror");
+  const named = refs.some((a) => landsOn(a, trunk) || (isHead(a) && onTrunk));
+  const deleting = `Deleting the remote ${trunk} isn't allowed.`;
+  if (rest.includes("--delete") || rest.includes("-d")) return named ? deleting : null;
+  if (refs.some((a) => deletesBy(a, trunk))) return deleting;
+  // `:` and `+:` push every branch that exists on both sides, trunk included.
+  const matching = refs.some((a) => a.replace(/^\+/, "") === ":");
+  const everything = rest.includes("--all") || rest.includes("--mirror") || matching;
   const bare = refs.length <= 1 && !rest.includes("--tags");
-  if (bare && !onTrunk && upstream === trunk) {
-    return `This branch tracks ${trunk}, so a bare git push lands on it under push.default=upstream (and refuses under simple). Push with git push -u origin <branch>.`;
+  const rewrites = isForce(rest) || refs.some((a) => a.startsWith("+")) || rest.includes("--mirror") || rest.includes("--prune");
+  const force = `Force-pushing ${trunk} rewrites shared history. Not allowed.`;
+  if (bare && !onTrunk && upstream === trunk && !matching) {
+    if (rewrites) return force;
+    return isTrunkOpen() ? null : `This branch tracks ${trunk}, so a bare git push lands on it under push.default=upstream (and refuses under simple). Push with git push -u origin <branch>.`;
   }
   if (!named && !(bare && onTrunk) && !everything) return null;
-  return isForce(rest) || refs.some((a) => a.startsWith("+"))
-    ? `Force-pushing ${trunk} rewrites shared history. Not allowed.`
-    : `Pushing straight to ${trunk} bypasses the PR gate. Push a branch and open a PR.`;
+  if (rewrites) return force;
+  return isTrunkOpen() ? null : `Pushing straight to ${trunk} bypasses the PR gate. Push a branch and open a PR.`;
+}
+
+// True when the repo at `toplevel` runs in poc mode, the one mode with no PR gate. Only the mode
+// file committed on trunk counts, so writing one in the working tree relaxes nothing.
+function isPoc(toplevel, trunk) {
+  if (!modes) return false;
+  const readProject = () => modes.readCommittedMode(toplevel, trunk);
+  return modes.resolveMode({ projectDir: toplevel, home: modes.modeHome(), readProject }).mode === "poc";
 }
 
 // The one worktree recipe. AGENTS.md's Workflow section quotes it; keep the two equal.
@@ -288,10 +323,10 @@ function checkGit(parsedGit, dir, state) {
   const onTrunk = branch === trunk;
   const served = isServed(state, key);
 
-  if (WRITES_COMMITS.has(sub) && onTrunk) {
+  if (WRITES_COMMITS.has(sub) && onTrunk && !isPoc(toplevel, trunk)) {
     return `You are on ${branch}. Writing commits to trunk locally (${sub}) bypasses the PR gate: git switch -c <type>/<name> first, then open a PR.`;
   }
-  if (sub === "push") return pushReason(rest, onTrunk, trunk, upstreamOf(dir, branch));
+  if (sub === "push") return pushReason(rest, onTrunk, trunk, upstreamOf(dir, branch), () => isPoc(toplevel, trunk));
   if (sub === "switch" || sub === "checkout") {
     const target = switchTarget(dir, sub, rest);
     if (!target) return null;
@@ -340,6 +375,7 @@ function main() {
   let reason = null;
   try {
     if (!adapter) return 0;
+    modes?.setDeadline(MODE_BUDGET_MS);
     const call = adapter.read(JSON.parse(readFileSync(0, "utf8")));
     if (!call) return 0;
     reason = check(call.command, call.cwd ?? process.cwd());

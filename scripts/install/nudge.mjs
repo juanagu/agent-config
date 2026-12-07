@@ -1,7 +1,8 @@
-// The session-start nudges (the weekly dependency audit, low disk space): hooks registered at user
-// level only, because what they read (a date, the home drive) belongs to the machine, not to a
-// project. Each tool's entry is added once, re-pointed when it names an older clone, removed when
-// the user declines it, and the rest of the user's file is left alone.
+// The session-start nudges (the weekly dependency audit, low disk space, the project's mode): hooks
+// registered at user level only, because what they read (a date, the home drive, the machine's
+// default mode) belongs to the machine; the mode nudge also reads the project's file. Each tool's
+// entry is added once, re-pointed when it names an older clone, removed when the user declines it,
+// and the rest of the user's file is left alone.
 import { join } from "node:path";
 import { toPosix } from "./paths.mjs";
 import { arrayAt, isObject, repointCommands, runsScript } from "./settings.mjs";
@@ -29,6 +30,19 @@ export const NUDGES = [
     group: "disk-nudge",
     question: "Add a low-disk-space warning at session start (it reads the free space of your home drive, no network)?",
   },
+  // Essential: without it a poc or enterprise project's agent never hears its mode. In Claude Code
+  // it also fires after /clear and /compact, which start a context without it.
+  {
+    id: "mode",
+    decision: "modeNudge",
+    script: ".agents/hooks/mode-nudge/mode-nudge.mjs",
+    needle: "mode-nudge.mjs",
+    file: "mode-nudge.json",
+    group: "mode-nudge",
+    essential: true,
+    claudeMatcher: "startup|clear|compact",
+    question: "Add the session-start line that tells the agent a project's mode when it is poc or enterprise (it reads two local files, no network)?",
+  },
 ];
 
 export function nudgeCommand(nudge, repoDir, tool) {
@@ -40,11 +54,13 @@ export function nudgeCommand(nudge, repoDir, tool) {
 // file needs; `ownFile` marks a file the installer creates for the nudge alone, deleted when
 // taking the nudge out leaves nothing of the user's in it. Copilot's file name and Antigravity's
 // group key are named after the nudge, so nudgeTarget fills those two in.
+const claudeEntry = (matcher) => (command) => ({ matcher, hooks: [{ type: "command", command, timeout: TIMEOUT_SECONDS }] });
+
 const TARGETS = {
   claude: {
     file: [".claude", "settings.json"],
     path: ["hooks", "SessionStart"],
-    entry: (command) => ({ matcher: "startup", hooks: [{ type: "command", command, timeout: TIMEOUT_SECONDS }] }),
+    entry: claudeEntry("startup"),
   },
   cursor: {
     file: [".cursor", "hooks.json"],
@@ -65,6 +81,7 @@ const TARGETS = {
 };
 
 const PER_NUDGE = {
+  claude: (nudge) => (nudge.claudeMatcher ? { entry: claudeEntry(nudge.claudeMatcher) } : {}),
   copilot: (nudge) => ({ file: [".copilot", "hooks", nudge.file] }),
   antigravity: (nudge) => ({ path: [nudge.group, "SessionStart"] }),
 };

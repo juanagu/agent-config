@@ -10,3 +10,4 @@ One file per decision, with the alternatives it rejected. A new decision gets th
 | [0004](0004-tiers-not-models.md) | Agents name a tier (judgment, implementation), not a model. |
 | [0005](0005-fastify-three-layers.md) | Fastify features are split into domain, data and api, with core/ for infrastructure and shared/ for cross-feature business code. |
 | [0006](0006-python-on-azure-functions.md) | Python on Azure Functions is a supported backend stack, in `python-architecture` and `azure-functions-architecture`. |
+| [0007](0007-modes.md) | Three modes (poc, startup, enterprise), set per project in `.agents/mode.json` with a machine default, asked at install, read by the git guard and a session-start hook. |

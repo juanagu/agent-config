@@ -1,0 +1,131 @@
+// The project's mode (AGENTS.md, Modes; docs/adr/0007-modes.md), shared by the git guard, the mode
+// nudge and the installer. Anything missing, broken or unreadable resolves to startup, so no
+// failure ever relaxes a rule.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+export const MODES = ["poc", "startup", "enterprise"];
+// poc is chosen per project only: as a machine default it would open trunk in every repo that
+// predates modes, products included.
+export const MACHINE_MODES = ["startup", "enterprise"];
+export const DEFAULT_MODE = "startup";
+export const PROJECT_MODE_FILE = join(".agents", "mode.json");
+export const GIT_UNREADABLE = "unreadable (git did not answer)";
+const GIT_PATH = ".agents/mode.json";
+const DEFAULT_TRUNKS = ["main", "master"];
+const GIT_TIMEOUT_MS = 3000;
+
+export const projectModeFile = (projectDir) => join(projectDir, PROJECT_MODE_FILE);
+export const machineModeFile = (home) => join(home, ".config", "agent-config", "mode.json");
+
+// AGENT_CONFIG_MODE_HOME, then GIT_GUARD_HOME, stand in for the home directory (tests, a sandbox),
+// so the guard, the nudge and the installer read the same machine default.
+export const modeHome = (env = process.env) => env.AGENT_CONFIG_MODE_HOME || env.GIT_GUARD_HOME || homedir();
+
+// Every git call ends by this time; a hook that the tool kills after a few seconds sets it.
+let deadline = Infinity;
+export function setDeadline(ms) {
+  deadline = Date.now() + ms;
+}
+
+// { mode } when the text names one of `allowed`; { invalid } with what it holds otherwise.
+export function parseModeText(text, allowed = MODES) {
+  let value;
+  try {
+    value = JSON.parse(text.replace(/^﻿/, ""))?.mode;
+  } catch {
+    return { invalid: "not valid JSON" };
+  }
+  return allowed.includes(value) ? { mode: value } : { invalid: JSON.stringify(value ?? null) };
+}
+
+// null when the file is missing; otherwise what parseModeText makes of it.
+export function readModeFile(file, allowed = MODES) {
+  try {
+    return parseModeText(readFileSync(file, "utf8"), allowed);
+  } catch (error) {
+    return error?.code === "ENOENT" ? null : { invalid: `unreadable (${error?.code ?? "error"})` };
+  }
+}
+
+export const readMachineMode = (file) => readModeFile(file, MACHINE_MODES);
+
+// git's exit status, or null when it timed out, could not start or ran out of time, with its output.
+function git(dir, args) {
+  const left = deadline - Date.now();
+  if (left <= 0) return { status: null, out: "" };
+  const result = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: Math.min(GIT_TIMEOUT_MS, left) });
+  return { status: result.error ? null : result.status, out: result.stdout ?? "" };
+}
+
+const UNREADABLE = { invalid: GIT_UNREADABLE };
+
+// true, false (rev-parse --verify --quiet exits 1 for a missing ref), or null for any other answer.
+function isCommit(dir, ref) {
+  const { status } = git(dir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  if (status === 0) return true;
+  return status === 1 ? false : null;
+}
+
+// The branch origin/HEAD names; else the current branch when it is main or master; else whichever
+// of the two exists. The guard decides trunk the same way.
+export function trunkOf(dir, branch = null) {
+  const head = git(dir, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+  if (head.status === 0 && head.out.trim()) return head.out.trim().replace(/^origin\//, "");
+  return DEFAULT_TRUNKS.find((trunk) => trunk === branch || isCommit(dir, trunk)) ?? DEFAULT_TRUNKS[0];
+}
+
+export function currentBranch(dir) {
+  const { status, out } = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  return status === 0 ? out.trim() : null;
+}
+
+export const hasOrigin = (dir, trunk) => isCommit(dir, `origin/${trunk}`) === true;
+
+// The mode file as committed on trunk: origin's copy when the repo has one, else the local
+// trunk's. null when trunk has no such file, or no commit yet; unreadable when git fails.
+export function readCommittedMode(repoDir, trunk = trunkOf(repoDir, currentBranch(repoDir))) {
+  for (const ref of [`origin/${trunk}`, trunk]) {
+    const exists = isCommit(repoDir, ref);
+    if (exists === null) return UNREADABLE;
+    if (!exists) continue;
+    const listed = git(repoDir, ["ls-tree", "--name-only", ref, "--", GIT_PATH]);
+    if (listed.status !== 0) return UNREADABLE;
+    if (!listed.out.trim()) return null;
+    const shown = git(repoDir, ["show", `${ref}:${GIT_PATH}`]);
+    return shown.status === 0 ? { ...parseModeText(shown.out), source: `${ref}:${GIT_PATH}` } : UNREADABLE;
+  }
+  return null;
+}
+
+export const isGitRepo = (dir) => existsSync(join(dir, ".git"));
+
+// { mode, file, invalid }: `file` is where the mode came from (null for the default; trunk's
+// `<ref>:<path>` for a committed copy), `invalid` what a file held instead of a mode. A project
+// file, valid or not, decides for its project: a broken or unreadable one means startup, or the
+// machine's enterprise when it has one, so a failure never relaxes a rule. `readProject` reads
+// the project's file; in a git repo, pass the committed copy.
+export function resolveMode({ projectDir = null, home, readProject = readModeFile }) {
+  const machineFile = machineModeFile(home);
+  const machine = readMachineMode(machineFile);
+  const projectFile = projectDir && projectModeFile(projectDir);
+  const project = projectFile ? readProject(projectFile) : null;
+  if (project?.mode) return { mode: project.mode, file: project.source ?? projectFile, invalid: null };
+  if (project) return { mode: machine?.mode === "enterprise" ? "enterprise" : DEFAULT_MODE, file: project.source ?? projectFile, invalid: project.invalid };
+  if (machine?.mode) return { mode: machine.mode, file: machineFile, invalid: null };
+  if (machine) return { mode: DEFAULT_MODE, file: machineFile, invalid: machine.invalid };
+  return { mode: DEFAULT_MODE, file: null, invalid: null };
+}
+
+// The project a folder belongs to: the root of its git repository (where the guard reads the
+// mode too); outside one, the nearest folder above holding .agents/mode.json; else null.
+export function findProjectDir(start) {
+  let withFile = null;
+  for (let dir = start; ; dir = dirname(dir)) {
+    if (isGitRepo(dir)) return dir;
+    withFile ??= existsSync(projectModeFile(dir)) ? dir : null;
+    if (dirname(dir) === dir) return withFile;
+  }
+}

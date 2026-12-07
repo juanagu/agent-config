@@ -14,6 +14,7 @@ The standards are one person's defaults. The mechanics (one source, a build, a h
 | You want to | Edit | Then |
 | --- | --- | --- |
 | A different default stack | `AGENTS.md` → Default stack, Design; drop or replace the `*-architecture` skills you do not use | `npm test` (the skills test checks that the names you mention exist) |
+| What a mode relaxes or adds | `AGENTS.md` → Modes; for the guard's side, `isPoc` in `.agents/hooks/git-guard/git-guard.mjs` and its tests | `npm test` |
 | A different workflow (no trunk-based, no PR gate) | `AGENTS.md` → Workflow; the git guard's rules in `.agents/hooks/git-guard/git-guard.mjs` and its tests | `npm test` |
 | Fewer agents | delete from `agents/`, remove the row in `AGENTS.md` → Agents | `npm run build && npm test` |
 | An agent's behaviour | its file in `agents/` | `npm run build` (the per-tool copies are generated) |

@@ -310,6 +310,109 @@ describe("a branch whose upstream is trunk", () => {
   });
 });
 
+const writeMode = (file, mode) => {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, typeof mode === "string" ? JSON.stringify({ mode }) : mode.raw);
+};
+const projectMode = (repo) => path.join(repo, ".agents", "mode.json");
+const machineMode = () => path.join(home, ".config", "agent-config", "mode.json");
+
+// Commits the mode file on trunk with git itself, not through the hook: only that copy counts.
+function commitMode(repo, mode) {
+  writeMode(projectMode(repo), mode);
+  sh(repo, ["add", ".agents/mode.json"]);
+  sh(repo, ["commit", "-q", "-m", "mode"]);
+}
+
+describe("a repo in poc mode (AGENTS.md, Modes)", () => {
+  let poc;
+  before(() => {
+    poc = makeRepo(home, "poc");
+    commitMode(poc, "poc");
+  });
+
+  it("allows commits, merges and plain pushes on trunk", () => {
+    allowed("git commit -m x", poc);
+    allowed("git merge feat/x", poc);
+    allowed("git push", poc);
+    allowed("git push origin main", poc);
+    allowed("git push --all", poc);
+  });
+  it("allows a bare push from a branch that tracks trunk, but not a forced one", () => {
+    sh(poc, ["switch", "-q", "feat/x"]);
+    sh(poc, ["branch", "--set-upstream-to=main"]);
+    try {
+      allowed("git push", poc);
+      blocked("git push -f", poc);
+      blocked("git push --force-with-lease", poc);
+    } finally {
+      sh(poc, ["switch", "-q", "main"]);
+    }
+  });
+  it("still blocks rewriting or deleting trunk, in every spelling, and --no-verify", () => {
+    for (const command of [
+      "git push --force origin main",
+      "git push origin +main",
+      "git push --mirror",
+      "git push --prune origin main",
+      "git push --all --prune",
+      "git push origin --delete main",
+      "git push origin :main",
+      "git push origin :refs/heads/main",
+      "git push origin +:main",
+      "git push origin +:",
+      "git push origin +refs/heads/*:refs/heads/*",
+      "git push origin :refs/heads/*",
+      "git commit --no-verify -m x",
+    ]) blocked(command, poc);
+  });
+  it("still guards a served checkout and the shared stash stack", () => {
+    blocked("git stash", poc);
+    writeFileSync(configFile(), JSON.stringify({ protectedCheckouts: [protectedRepo, poc] }));
+    try {
+      blocked("git switch feat/x", poc);
+    } finally {
+      writeFileSync(configFile(), JSON.stringify({ protectedCheckouts: [protectedRepo] }));
+    }
+  });
+  it("is the repo's own: another repo stays guarded", () => blocked("git commit -m x", plainRepo));
+  it("lets a plain matching push (:) reach trunk, which a startup repo blocks", () => {
+    allowed("git push origin :", poc);
+    blocked("git push origin :", plainRepo);
+    blocked("git push origin +:", plainRepo);
+  });
+  it("allows a glob that cannot reach trunk", () => allowed("git push origin 'refs/heads/feat/*:refs/heads/feat/*'", poc));
+});
+
+describe("where the mode is read from", () => {
+  it("only the copy committed on trunk counts: a file in the working tree, or on a branch, relaxes nothing", () => {
+    const repo = makeRepo(home, "uncommitted-poc");
+    writeMode(projectMode(repo), "poc");
+    blocked("git commit -m x", repo);
+    sh(repo, ["switch", "-q", "feat/x"]);
+    sh(repo, ["add", ".agents/mode.json"]);
+    sh(repo, ["commit", "-q", "-m", "mode on a branch"]);
+    sh(repo, ["switch", "-q", "main"]);
+    blocked("git commit -m x", repo);
+    blocked("git merge feat/x", repo);
+  });
+  it("never takes poc from the machine's default: a repo that sets none stays guarded", () => {
+    writeMode(machineMode(), "poc");
+    try {
+      blocked("git commit -m x", plainRepo);
+    } finally {
+      rmSync(machineMode());
+    }
+  });
+  it("guards a project whose committed mode is startup, enterprise or broken", () => {
+    const repo = makeRepo(home, "declared");
+    for (const mode of ["startup", "enterprise", { raw: "{not json" }, { raw: JSON.stringify({ mode: "POC" }) }, { raw: JSON.stringify({}) }]) {
+      commitMode(repo, mode);
+      blocked("git commit -m x", repo);
+    }
+  });
+});
+
 describe("stash (any repo)", () => {
   it("blocks a bare stash, with or without flags", () => {
     blocked("git stash", plainRepo);

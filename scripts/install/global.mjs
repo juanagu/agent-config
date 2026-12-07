@@ -205,7 +205,8 @@ function warnContext7Leftovers(home) {
 
 // A session-start nudge, for every tool: --no-<name>-nudge takes it out and records the no; an
 // entry from an earlier clone is re-pointed without asking; a missing one is offered (yes by
-// default, off under --no-optional). Mutates `current`; returns whether it changed.
+// default, off under --no-optional unless the nudge is essential). Mutates `current`; returns
+// whether it changed.
 async function applyNudge(item, tool, repoDir, current, prompter, flags) {
   if (flags[item.decision] === false) {
     prompter.decide(item.decision, false);
@@ -217,5 +218,5 @@ async function applyNudge(item, tool, repoDir, current, prompter, flags) {
 
 function wantsNudge(item, prompter, flags) {
   if (flags[item.decision] === true) return prompter.decide(item.decision, true);
-  return prompter.confirm(item.decision, item.question, true);
+  return prompter.confirm(item.decision, item.question, true, { essential: Boolean(item.essential) });
 }

@@ -10,7 +10,7 @@ export const GUARD_SCRIPT = HOOK_SCRIPT;
 
 // Project mode: paths relative to the clone, copied to the same path in the project.
 const PROJECT_FILES = {
-  common: ["AGENTS.md", SKILLS_SOURCE, ".agents/hooks/git-guard"],
+  common: ["AGENTS.md", SKILLS_SOURCE, ".agents/hooks/git-guard", ".agents/hooks/mode.mjs"],
   claude: ["CLAUDE.md", ".claude/settings.json", ".claude/agents", ".claude/skills"],
   cursor: [".cursor/hooks.json", ".cursor/agents"],
   copilot: [".github/hooks/git-guard.json", ".github/agents"],

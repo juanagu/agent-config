@@ -3,16 +3,23 @@
 // settings with our one entry added or re-pointed.
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { modeHome } from "../../.agents/hooks/mode.mjs";
 import { createCopier, toRelative } from "./copy.mjs";
 import { readJson, writeJson } from "./json.mjs";
+import { setProjectMode } from "./mode.mjs";
 import { registerGuard } from "./settings.mjs";
 import { REGISTRATION_FILES, projectFiles } from "./targets.mjs";
 
-export function installProject(repoDir, { project, tools, force }) {
+// The mode is asked once the clone is known to be built, and before copying, so a run that stops
+// on a conflict still records it.
+export async function installProject(repoDir, flags) {
+  const { project, tools, force } = flags;
   const target = resolve(project);
   const files = projectFiles(tools);
   const missing = files.filter((file) => !existsSync(join(repoDir, file)));
   if (missing.length) throw new Error(`Missing in ${repoDir}: ${missing.join(", ")}. Run npm run build first.`);
+  // The machine default the question offers is the one the guard reads.
+  await setProjectMode(target, flags.home ?? modeHome(), flags);
 
   const copier = createCopier({ force });
   const merged = [];

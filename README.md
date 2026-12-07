@@ -45,11 +45,15 @@ npx -y github:juanagu/agent-config -- --global --tool claude
 
 Or copy by hand: the repository root *is* the install. `AGENTS.md`, `.agents/`, and the folder for your tool (`.claude/`, `.cursor/`, `.github/`) at the same paths in your project is all the installer does.
 
+The installer asks once which mode applies: for a project, its own (written to `.agents/mode.json`, committed); globally, the default for projects that set none (startup or enterprise; poc is only ever chosen per project). `--mode poc|startup|enterprise` answers without asking, and without an answer it is startup.
+
 Requires Node.js 22+ and `git`. Then read the guide for your tool: [Claude Code](docs/claude-code.md), [Cursor](docs/cursor.md), [GitHub Copilot](docs/copilot.md), [Antigravity CLI](docs/antigravity.md). Each one says what loads where, how to invoke things, how to check it worked, and what bites.
 
 ## What you get
 
 **Standards** ([`AGENTS.md`](AGENTS.md)). The rules every session starts with: the default stack and how to choose within it; design defaults (mobile-first for apps, desktop-led for marketing pages, placement before polish, tokens and shared primitives); code principles and the structure rules a lint can check; feature folders with a `feature_readme.md`; testing, including that a fake for a boundary is validated against the real one; the agent roster and the feature pipeline; the trunk-based workflow and the merge gate; task tracking; knowledge (the repo is the memory, not the chat); feature flags. Each rule says why.
+
+**Modes** ([`AGENTS.md` → Modes](AGENTS.md#modes)). Strictness follows what being wrong costs. **poc** is a throwaway: commits on trunk, no PR, no artboards, unit tests for the core idea only. **startup** is the standards as written, and the default. **enterprise** adds human approval, CODEOWNERS, coverage floors and a security review on every PR. The git guard and a session-start hook enforce the mode, and a poc graduates to startup in one PR ([ADR 0007](docs/adr/0007-modes.md)).
 
 **Agents** ([`agents/`](agents/)). Thirteen specialists, each a Markdown file your tool loads as a subagent or custom agent:
 

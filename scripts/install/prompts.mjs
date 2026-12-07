@@ -4,6 +4,34 @@ import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { readJson, writeJson } from "./json.mjs";
 
+const CHOICE_ATTEMPTS = 3;
+
+export const canPrompt = () => Boolean(stdin.isTTY && stdout.isTTY);
+
+// The choice an answer names: empty is the fallback, otherwise a choice it spells out or starts
+// (`p` for poc); null for anything else.
+export function parseChoice(answer, choices, fallback) {
+  const text = answer.trim().toLowerCase();
+  if (text === "") return fallback;
+  return choices.find((choice) => choice === text) ?? choices.find((choice) => choice.startsWith(text)) ?? null;
+}
+
+// One of `choices`, asked at the terminal until an answer names one; null after a few answers
+// that name none, so nobody's choice is recorded by default. Callers check canPrompt() first:
+// there is no saved answer here.
+export async function askChoice(question, choices, fallback) {
+  const rl = createInterface({ input: stdin, output: stdout });
+  try {
+    for (let attempt = 0; attempt < CHOICE_ATTEMPTS; attempt++) {
+      const choice = parseChoice(await rl.question(`${question} [${choices.join("/")}, default ${fallback}] `), choices, fallback);
+      if (choice) return choice;
+    }
+    return null;
+  } finally {
+    rl.close();
+  }
+}
+
 // Yes/no questions. An answer given at the prompt, or by an explicit flag through
 // decide(), is kept in ~/.config/agent-config/config-install.json so a re-run or --update
 // asks only what it has not asked before. --yes and --no-optional apply to one run and are

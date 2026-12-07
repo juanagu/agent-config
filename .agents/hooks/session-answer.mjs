@@ -1,4 +1,4 @@
-// What the session-start nudges (audit-nudge, disk-nudge) share: how each tool takes text into
+// What the session-start nudges (audit-nudge, disk-nudge, mode-nudge) share: how each tool takes text into
 // the session's context, which tool was asked for, and whether a script was run directly. The
 // hooks load this file when they run, so a missing one silences them instead of crashing a session.
 import { realpathSync } from "node:fs";

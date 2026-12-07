@@ -15,6 +15,33 @@ The standards are written once for every supported tool, so they use one word pe
 | review pass | `/code-review <level>` | `code-reviewer` agent | `code-reviewer` agent | `code-reviewer` agent |
 | hook | `PreToolUse` on `Bash` | `beforeShellExecution` | `preToolUse` on `bash` | `PreToolUse` on `run_command` |
 
+## Modes
+
+Every project runs in one of three modes, chosen by what being wrong costs, not by the size of the company. **startup** is the standards as written here. **poc** and **enterprise** change only what the table below lists; every other rule applies as written.
+
+- **poc**: a throwaway that tests an idea. No real users, no real data, a life of weeks.
+- **startup**: a product with real users or real data, moving fast. The default.
+- **enterprise**: regulated, bound by an SLA or contract, worked on by several teams, or holding money, health or identity data at scale.
+
+**Anything with real users or real data is at least startup.** When a poc gets its first real user or real record, tell the user that it has outgrown poc before making the next change.
+
+**Where the mode comes from.** The first of these that exists decides: `.agents/mode.json` at the repo root (`{ "mode": "poc" }`), as committed on trunk (origin's copy when there is one), so a file in a working tree or on a branch changes nothing until it lands there; the machine's default in `~/.config/agent-config/mode.json`, which can be startup or enterprise but never poc, because a throwaway is chosen one project at a time; otherwise startup. A file that does not name a mode, or that git cannot read, means startup, or enterprise where the machine default is enterprise. The installer asks for each one while it is missing, and `--mode` sets it. The session-start mode hook states the mode when it is poc or enterprise; where that hook is not installed, read the file. Only the user changes a mode: an agent never edits either file unless asked. Why: a poc that drifts into production without anyone deciding it is how a throwaway ends up holding real data with no gate in front of it.
+
+| | poc | enterprise |
+| --- | --- | --- |
+| Workflow | Commit and push on trunk; no PR. The git guard allows it in a poc repo. Force-pushing or deleting trunk, `--no-verify` and its other rules stay blocked. | Merging also needs a human's approval on the PR, and CODEOWNERS covers each area the PR touches. |
+| Review pass | `low` before a push others build on, or none. | The `merge-gate` loop as written, plus **security-engineer** on every PR. |
+| Feature pipeline | **architect-engineer**, **designer**, **qa-engineer**, **technical-writer**, `retro` and the cold-start check only when the user asks. No artboards, no screenshots, one viewport. | Every stage that applies; none is skipped because the diff is small. |
+| Tests | Unit tests for the logic the idea depends on. No e2e tier, no checks of fakes against the real boundary. | A coverage floor enforced in CI, and contract tests at every service boundary. |
+| CI and hooks | Optional. | The full tier runs before merge (a merge queue or the PR), not only on a tag. |
+| Docs | A README holding the run recipe and what the poc showed; no `feature_readme.md`, no ADRs. | An ADR for every decision that crosses a boundary; a changelog per release. |
+| Structure lint | Not adopted. | Adopted from the start; the baseline only shrinks. |
+| Security | No real secrets or real data in it; the audits wait until it graduates. | `security-audit` before every release tag; a high finding from `dependency-audit` blocks the release. |
+
+**The same in every mode:** the code principles, feature folders and the dependency rule (cheap to keep, and they turn graduating into an added gate rather than a rewrite); secrets never in git; no PII in logs; the guard's other rules; visible choices go to the user.
+
+**Graduating a poc to startup** happens in one PR, opened on a branch because the mode is still poc: add the pre-push hook and CI from `templates/`; write a `feature_readme.md` for each feature; add the e2e smoke set; protect trunk on the remote; set the mode in `.agents/mode.json`; delete whatever the poc disproved. Once it merges, pull trunk: the guard reads the mode from the local copy of origin's trunk, which only a fetch moves. From the next change on, the PR gate applies.
+
 ## Default stack
 
 - **Web apps:** Next.js + React, TypeScript.
@@ -132,7 +159,7 @@ Skills to reach for directly: `flutter-architecture`, `android-architecture`, `i
 
 ### Feature pipeline
 
-Small, single-file changes skip this. For anything larger, follow this order, skip stages that don't apply, and keep a todo list with one item per stage so nothing gets dropped between handoffs.
+Small, single-file changes skip this, and so does a poc for the stages Modes lists. For anything larger, follow this order, skip stages that don't apply, and keep a todo list with one item per stage so nothing gets dropped between handoffs.
 
 1. **architect-engineer** — only when the change spans features/layers or introduces a new pattern.
 2. **designer** — whenever the change renders on more than one route or touches global chrome (header, nav, switchers, layout shells), adds or changes a primitive, token or variant, introduces a UX pattern the repo doesn't have, or needs a *home* (a new section, page or entry point) even if its parts exist. The test is how many routes and states it touches, not the size of the diff. The designer hands back a spec — placement, states, exact values, behaviour at 390/768/1280 — that implementation doesn't re-decide, plus an HTML artboard for a new or changed screen. Publish the artboard and get the user's approval before dispatching implementation.
@@ -146,7 +173,7 @@ Small, single-file changes skip this. For anything larger, follow this order, sk
 
 ## Workflow
 
-- **Trunk-based with a PR gate.** Short-lived branches off the default branch, merged within a day or two through a reviewed PR; no direct commits to trunk. Work that can't ship complete in that window lands behind a feature flag. The `git-guard` hook (`.agents/hooks/git-guard/git-guard.mjs` in the agent-config repo; its header comment lists what it refuses, and its tests pin the forms) blocks the git and gh commands that bypass this workflow or disturb a served checkout, and the deploy CLIs declared in its config when aimed at a protected environment; a block is an instruction to do what its message says, never something to work around.
+- **Trunk-based with a PR gate.** Short-lived branches off the default branch, merged within a day or two through a reviewed PR; no direct commits to trunk (a poc is the exception, under Modes). Work that can't ship complete in that window lands behind a feature flag. The `git-guard` hook (`.agents/hooks/git-guard/git-guard.mjs` in the agent-config repo; its header comment lists what it refuses, and its tests pin the forms) blocks the git and gh commands that bypass this workflow or disturb a served checkout, and the deploy CLIs declared in its config when aimed at a protected environment; a block is an instruction to do what its message says, never something to work around.
 - Create PRs with the `open-pr` skill, which runs the merge gate's review loop before the PR exists (a PR opens reviewed; opening first and reviewing after is how an unreviewed PR gets merged); work through review with `resolve-pr-comments`, write commits with `conventional-commit`, inspect PRs with `gh`.
 - **Fast on every PR, full on release.** GitHub Actions minutes are budgeted (3,000 a month across every repo), so each repo's CI has two tiers. Every PR push and every push to trunk runs the fast tier: lint, typecheck, unit and fast integration tests, build, and for a web app the Playwright smoke set, a few minutes in all, in one job, because each job pays its own setup and is billed rounded up to the minute. Trunk runs it again because a PR's run tests its merge with trunk as trunk was at that push, and trunk may have moved before the merge. Each push to an open PR is a whole run, so the `merge-gate` skill says when to push one. The full Playwright suite runs on a `v*` tag, on a weekly schedule against trunk, and on a manual run. The weekly run also runs `npm audit --omit=dev --audit-level=high`, or `pip-audit` over the locked dependencies in a Python repo (an audit endpoint that stays down warns, it does not fail), so every repo keeps the schedule. A red scheduled or release-tag run opens an issue, because no PR is there to turn red (whoever pushes a tag watches its run; the weekly run is the unattended one). A newer push cancels the older run on a PR, never on trunk or a tag; a change to docs or feature readmes alone runs nothing; every job has a `timeout-minutes`. PRs open ready for review, not as drafts. **Before pushing, run the e2e specs the change touches locally**: on a PR, CI no longer does. `templates/ci.yml` in the agent-config repo is the starting point for a new repo; each repo's `.github/workflows/ci.yml` is the source of truth for what runs when.
 - **Every Node or Python repo has a committed pre-push hook** (`.githooks/pre-push`, installed by its `prepare` script on `npm ci`, or in a Python repo by the setup command its README names) that mirrors the fast tier's cheap checks: lint, typecheck, unit tests, and the contract check where the repo vendors one; no build, no Playwright. `templates/pre-push` and `templates/install-git-hooks.mjs` (a shim in the repo's shared hooks directory, never `core.hooksPath`) are the starting point. Why: CI minutes are budgeted and most red runs were checks a local run catches.

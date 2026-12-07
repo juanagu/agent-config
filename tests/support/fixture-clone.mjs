@@ -1,7 +1,7 @@
 // A throwaway clone for the installer tests: the real scripts/ beside fixture content at every
 // path the installer copies or links, so the suite needs neither `npm run build` nor the
 // real skills, and so a change to the generated files cannot break these tests by accident.
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,8 @@ export const FIXTURE_FILES = {
   "CLAUDE.md": "@AGENTS.md\n",
   ".agents/hooks/git-guard/git-guard.mjs": "// fixture guard\n",
   ".agents/hooks/git-guard/shell-parse.mjs": "// fixture parser\n",
+  // The real resolver: the installer imports it to ask for a mode.
+  ".agents/hooks/mode.mjs": readFileSync(join(repoDir, ".agents", "hooks", "mode.mjs"), "utf8"),
   ".agents/hooks.json": json({ "git-guard": { PreToolUse: [{ matcher: "run_command", hooks: [{ type: "command", command: `node ${GUARD} --tool antigravity` }] }] } }),
   ".agents/agents/demo.md": "---\nname: demo\ndescription: antigravity\n---\nbody\n",
   ".claude/settings.json": json({ hooks: { PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [{ type: "command", command: `node "$CLAUDE_PROJECT_DIR/${GUARD}" --tool claude` }] }] } }),

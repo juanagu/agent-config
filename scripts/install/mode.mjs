@@ -1,0 +1,89 @@
+// The mode question (AGENTS.md, Modes; docs/adr/0007-modes.md): the machine default on a global
+// run, the project's own mode on a project run, asked while its file is missing or names no mode.
+// Without an answer nothing is written, which leaves startup in force.
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import {
+  DEFAULT_MODE,
+  MACHINE_MODES,
+  MODES,
+  findProjectDir,
+  hasOrigin,
+  isGitRepo,
+  machineModeFile,
+  projectModeFile,
+  readCommittedMode,
+  readMachineMode,
+  readModeFile,
+  trunkOf,
+} from "../../.agents/hooks/mode.mjs";
+import { writeJson } from "./json.mjs";
+import { askChoice, canPrompt } from "./prompts.mjs";
+
+const PROJECT_SUMMARY = "poc: a throwaway with no real users or data, commits on trunk allowed; startup: real users, the standards as written; enterprise: regulated or multi-team, stricter";
+const MACHINE_SUMMARY = "startup: the standards as written; enterprise: stricter. poc is only ever set per project";
+
+export function setMachineMode(home, flags) {
+  return setMode(machineModeFile(home), flags, {
+    question: `Default mode for projects that set none (${MACHINE_SUMMARY})?`,
+    choices: MACHINE_MODES,
+    read: readMachineMode,
+    fallback: DEFAULT_MODE,
+    label: "this machine's default mode",
+  });
+}
+
+// The question's default is the machine's, so a team that installs into many projects answers
+// with Enter. The guard reads the file at the repository's root as committed on trunk, so a
+// target inside a repository gets the file at its root.
+export async function setProjectMode(projectDir, home, flags) {
+  const root = findProjectDir(projectDir);
+  const inRepo = Boolean(root && isGitRepo(root));
+  if (inRepo && resolve(root) !== resolve(projectDir)) console.log(`${projectDir} is inside the repository at ${root}: its mode lives at the root.`);
+  const file = projectModeFile(inRepo ? root : projectDir);
+  const mode = await setMode(file, flags, {
+    question: `Mode for this project (${PROJECT_SUMMARY})?`,
+    choices: MODES,
+    read: readModeFile,
+    fallback: readMachineMode(machineModeFile(home))?.mode ?? DEFAULT_MODE,
+    label: "the project's mode",
+  });
+  if (inRepo) remindToLand(root, file);
+  return mode;
+}
+
+// The guard and the nudge read trunk's copy, so a working-tree file that differs from it does
+// nothing yet: said on every run until it lands, not only the run that wrote it.
+function remindToLand(root, file) {
+  const working = readModeFile(file)?.mode;
+  if (!working || readCommittedMode(root)?.mode === working) return;
+  const trunk = trunkOf(root);
+  const how = hasOrigin(root, trunk)
+    ? `merge it into origin's ${trunk} through a PR, or commit and push it there yourself, then fetch`
+    : `commit it on ${trunk}`;
+  console.log(`${file} says ${working}, but ${trunk}'s copy does not: ${how}. Until then, the mode on ${trunk} applies.`);
+}
+
+// Returns the mode written, or null when the file was left as it was.
+async function setMode(file, flags, { question, choices, read, fallback, label }) {
+  const current = read(file);
+  if (current?.invalid) console.log(`${file} holds ${current.invalid}, not a mode it can set, so ${DEFAULT_MODE} applies until it is fixed.`);
+  const mode = flags.mode ?? (await ask(current, flags, question, choices, fallback));
+  if (!mode) {
+    if (!current) console.log(`No file sets ${label}, so ${DEFAULT_MODE} applies; --mode <${choices.join("|")}> sets it.`);
+    return null;
+  }
+  if (current?.mode === mode) return null;
+  mkdirSync(dirname(file), { recursive: true });
+  writeJson(file, { mode });
+  console.log(`Set ${label} to ${mode} in ${file}.`);
+  return mode;
+}
+
+// A file that names a mode is kept unless --ask, whose Enter keeps it too; a missing or broken
+// one is asked about.
+function ask(current, flags, question, choices, fallback) {
+  if (flags.yes || flags.noOptional || !canPrompt()) return null;
+  if (current?.mode && !flags.ask) return null;
+  return askChoice(question, choices, current?.mode ?? fallback);
+}
