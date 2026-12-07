@@ -95,26 +95,27 @@ export function readCommittedMode(repoDir, trunk = trunkOf(repoDir, currentBranc
     if (listed.status !== 0) return UNREADABLE;
     if (!listed.out.trim()) return null;
     const shown = git(repoDir, ["show", `${ref}:${GIT_PATH}`]);
-    return shown.status === 0 ? parseModeText(shown.out) : UNREADABLE;
+    return shown.status === 0 ? { ...parseModeText(shown.out), source: `${ref}:${GIT_PATH}` } : UNREADABLE;
   }
   return null;
 }
 
 export const isGitRepo = (dir) => existsSync(join(dir, ".git"));
 
-// { mode, file, invalid }: `file` is where the mode came from (null for the default), `invalid`
-// what a file held instead of a mode. A project file, valid or not, decides for its project, so a
-// broken one means startup, never the machine's default. `readProject` reads the project's file;
-// in a git repo, pass the committed copy.
+// { mode, file, invalid }: `file` is where the mode came from (null for the default; trunk's
+// `<ref>:<path>` for a committed copy), `invalid` what a file held instead of a mode. A project
+// file, valid or not, decides for its project: a broken or unreadable one means startup, or the
+// machine's enterprise when it has one, so a failure never relaxes a rule. `readProject` reads
+// the project's file; in a git repo, pass the committed copy.
 export function resolveMode({ projectDir = null, home, readProject = readModeFile }) {
-  const sources = [[projectDir && projectModeFile(projectDir), readProject], [machineModeFile(home), readMachineMode]];
-  for (const [file, read] of sources) {
-    if (!file) continue;
-    const found = read(file);
-    if (!found) continue;
-    if (found.mode) return { mode: found.mode, file, invalid: null };
-    return { mode: DEFAULT_MODE, file, invalid: found.invalid };
-  }
+  const machineFile = machineModeFile(home);
+  const machine = readMachineMode(machineFile);
+  const projectFile = projectDir && projectModeFile(projectDir);
+  const project = projectFile ? readProject(projectFile) : null;
+  if (project?.mode) return { mode: project.mode, file: project.source ?? projectFile, invalid: null };
+  if (project) return { mode: machine?.mode === "enterprise" ? "enterprise" : DEFAULT_MODE, file: project.source ?? projectFile, invalid: project.invalid };
+  if (machine?.mode) return { mode: machine.mode, file: machineFile, invalid: null };
+  if (machine) return { mode: DEFAULT_MODE, file: machineFile, invalid: machine.invalid };
   return { mode: DEFAULT_MODE, file: null, invalid: null };
 }
 

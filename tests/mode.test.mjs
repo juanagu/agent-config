@@ -47,7 +47,7 @@ test("a mode file names a mode, is missing, or is invalid with what it holds", (
   assert.deepEqual(readModeFile(file), { invalid: "not valid JSON" });
 });
 
-test("the project's file wins, then the machine's, then startup; a broken project file means startup", (t) => {
+test("the project's file wins, then the machine's, then startup; a broken project file means startup, or the machine's enterprise", (t) => {
   const dir = scratch(t);
   const home = join(dir, "home");
   const project = join(dir, "project");
@@ -62,7 +62,7 @@ test("the project's file wins, then the machine's, then startup; a broken projec
   assert.deepEqual(resolveMode({ projectDir: project, home }), { mode: "poc", file: projectModeFile(project), invalid: null });
 
   write(projectModeFile(project), modeJson("relaxed"));
-  assert.deepEqual(resolveMode({ projectDir: project, home }), { mode: "startup", file: projectModeFile(project), invalid: '"relaxed"' });
+  assert.deepEqual(resolveMode({ projectDir: project, home }), { mode: "enterprise", file: projectModeFile(project), invalid: '"relaxed"' }, "never laxer than the machine");
 });
 
 test("poc is never a machine default: a machine file that says poc means startup", (t) => {
@@ -116,7 +116,7 @@ test("in a repository only trunk's committed copy counts, origin's before the lo
   write(projectModeFile(repo), modeJson("poc"));
   assert.equal(readCommittedMode(repo), null, "a working-tree file is not committed");
   commitMode(repo, git, "poc");
-  assert.deepEqual(readCommittedMode(repo), { mode: "poc" });
+  assert.deepEqual(readCommittedMode(repo), { mode: "poc", source: "main:.agents/mode.json" });
 
   const clone = join(dir, "clone");
   execFileSync("git", ["clone", "-q", repo, clone]);
@@ -124,7 +124,7 @@ test("in a repository only trunk's committed copy counts, origin's before the lo
   cloneGit("config", "user.email", "t@example.com");
   cloneGit("config", "user.name", "t");
   commitMode(clone, cloneGit, "enterprise");
-  assert.deepEqual(readCommittedMode(clone), { mode: "poc" }, "origin's trunk, which only a guarded push moves");
+  assert.deepEqual(readCommittedMode(clone), { mode: "poc", source: "origin/main:.agents/mode.json" }, "origin's trunk, which only a guarded push moves");
 });
 
 test("the nudge is quiet for startup and names poc, enterprise, a broken file and a change not yet on trunk", () => {
@@ -140,7 +140,8 @@ test("the nudge is quiet for startup and names poc, enterprise, a broken file an
   const broken = nudgeText({ mode: "startup", file: "/p/.agents/mode.json", invalid: '"POC"' });
   assert.match(broken, /holds "POC", which is not a mode it can set .* so startup applies: tell the user/);
   const slowGit = nudgeText({ mode: "startup", file: "/p/.agents/mode.json", invalid: "unreadable (git did not answer)" });
-  assert.match(slowGit, /^git did not answer in time .* startup applies for this session/);
+  assert.match(slowGit, /^git could not read this project's mode from trunk \(an error or a timeout\), so startup applies for this session/);
+  assert.match(nudgeText({ mode: "enterprise", file: "/p", invalid: '"x"' }), /so enterprise applies/, "a machine's enterprise survives a broken project file");
   assert.doesNotMatch(slowGit, /tell the user/, "a slow git is not a broken file");
   const pending = nudgeText({ mode: "startup", file: null, invalid: null }, "poc");
   assert.match(pending, /says poc, but trunk's copy does not: startup applies until that change lands on trunk/);
@@ -200,7 +201,8 @@ test("a git that does not answer, or answers with an error, makes the committed 
   try {
     const found = readCommittedMode(repo, "main");
     assert.equal(found.invalid, GIT_UNREADABLE);
-    assert.equal(resolveMode({ projectDir: repo, home, readProject: () => found }).mode, "startup");
+    assert.equal(resolveMode({ projectDir: repo, home, readProject: () => found }).mode, "enterprise", "the machine's enterprise, never poc");
+    assert.equal(resolveMode({ projectDir: repo, home: join(dir, "other"), readProject: () => found }).mode, "startup");
   } finally {
     process.env.PATH = path;
   }
@@ -218,5 +220,21 @@ test("the git calls stop at the deadline a hook sets", (t) => {
   } finally {
     setDeadline(Infinity);
   }
-  assert.deepEqual(readCommittedMode(repo, "main"), { mode: "poc" });
+  assert.deepEqual(readCommittedMode(repo, "main"), { mode: "poc", source: "main:.agents/mode.json" });
+});
+
+test("the nudge names trunk's copy as its source, and reports a project file trunk lacks even when it matches the machine", (t) => {
+  const dir = scratch(t);
+  const home = join(dir, "home");
+  const project = join(dir, "project");
+  const git = gitRepo(project);
+  const env = { AGENT_CONFIG_MODE_HOME: home, CLAUDE_PROJECT_DIR: "" };
+  commitMode(project, git, "poc");
+  assert.match(run([], env, project), /poc mode \(from main:\.agents\/mode\.json\)/);
+
+  const other = join(dir, "other");
+  gitRepo(other);
+  write(machineModeFile(home), modeJson("enterprise"));
+  write(projectModeFile(other), modeJson("enterprise"));
+  assert.match(run([], env, other), /enterprise mode .* The working tree's \.agents\/mode\.json says enterprise, but trunk's copy does not/);
 });

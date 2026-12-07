@@ -53,6 +53,9 @@ const DEFAULT_TRUNKS = ["main", "master"];
 // Loaded rather than imported: without the file (an older project install) every repo is startup,
 // so a missing mode never relaxes a rule.
 const modes = await import("../mode.mjs").catch(() => null);
+// The mode's git reads end well inside the shortest hook timeout registered (15 s); past it the
+// mode is unreadable, which keeps trunk guarded.
+const MODE_BUDGET_MS = 8000;
 
 function git(dir, args) {
   return execFileSync("git", ["-C", dir, ...args], {
@@ -163,25 +166,28 @@ function landsOn(ref, trunk) {
 // `:main` pushes nothing to main, which deletes it.
 const deletesBy = (ref, trunk) => ref.replace(/^\+/, "").startsWith(":") && landsOn(ref, trunk);
 
-// `trunkOpen`: the repo is a poc, so a plain push may land on trunk. Deleting it, or rewriting it
-// (a force, a `+` refspec, --mirror, --prune), may not, in any mode.
-function pushReason(rest, onTrunk, trunk, upstream, trunkOpen) {
+// `isTrunkOpen()`: the repo is a poc, so a plain push may land on trunk. Deleting it, or rewriting
+// it (a force, a `+` refspec, --mirror, --prune), may not, in any mode. Asked only when the push
+// reaches trunk, since it reads git.
+function pushReason(rest, onTrunk, trunk, upstream, isTrunkOpen) {
   const refs = positionals(rest);
   const named = refs.some((a) => landsOn(a, trunk) || (isHead(a) && onTrunk));
   const deleting = `Deleting the remote ${trunk} isn't allowed.`;
   if (rest.includes("--delete") || rest.includes("-d")) return named ? deleting : null;
   if (refs.some((a) => deletesBy(a, trunk))) return deleting;
-  const everything = rest.includes("--all") || rest.includes("--mirror");
+  // `:` and `+:` push every branch that exists on both sides, trunk included.
+  const matching = refs.some((a) => a.replace(/^\+/, "") === ":");
+  const everything = rest.includes("--all") || rest.includes("--mirror") || matching;
   const bare = refs.length <= 1 && !rest.includes("--tags");
   const rewrites = isForce(rest) || refs.some((a) => a.startsWith("+")) || rest.includes("--mirror") || rest.includes("--prune");
   const force = `Force-pushing ${trunk} rewrites shared history. Not allowed.`;
-  if (bare && !onTrunk && upstream === trunk) {
-    if (!trunkOpen) return `This branch tracks ${trunk}, so a bare git push lands on it under push.default=upstream (and refuses under simple). Push with git push -u origin <branch>.`;
-    return rewrites ? force : null;
+  if (bare && !onTrunk && upstream === trunk && !matching) {
+    if (rewrites) return force;
+    return isTrunkOpen() ? null : `This branch tracks ${trunk}, so a bare git push lands on it under push.default=upstream (and refuses under simple). Push with git push -u origin <branch>.`;
   }
   if (!named && !(bare && onTrunk) && !everything) return null;
   if (rewrites) return force;
-  return trunkOpen ? null : `Pushing straight to ${trunk} bypasses the PR gate. Push a branch and open a PR.`;
+  return isTrunkOpen() ? null : `Pushing straight to ${trunk} bypasses the PR gate. Push a branch and open a PR.`;
 }
 
 // True when the repo at `toplevel` runs in poc mode, the one mode with no PR gate. Only the mode
@@ -320,7 +326,7 @@ function checkGit(parsedGit, dir, state) {
   if (WRITES_COMMITS.has(sub) && onTrunk && !isPoc(toplevel, trunk)) {
     return `You are on ${branch}. Writing commits to trunk locally (${sub}) bypasses the PR gate: git switch -c <type>/<name> first, then open a PR.`;
   }
-  if (sub === "push") return pushReason(rest, onTrunk, trunk, upstreamOf(dir, branch), isPoc(toplevel, trunk));
+  if (sub === "push") return pushReason(rest, onTrunk, trunk, upstreamOf(dir, branch), () => isPoc(toplevel, trunk));
   if (sub === "switch" || sub === "checkout") {
     const target = switchTarget(dir, sub, rest);
     if (!target) return null;
@@ -369,6 +375,7 @@ function main() {
   let reason = null;
   try {
     if (!adapter) return 0;
+    modes?.setDeadline(MODE_BUDGET_MS);
     const call = adapter.read(JSON.parse(readFileSync(0, "utf8")));
     if (!call) return 0;
     reason = check(call.command, call.cwd ?? process.cwd());

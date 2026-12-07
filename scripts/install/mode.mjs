@@ -80,9 +80,10 @@ async function setMode(file, flags, { question, choices, read, fallback, label }
   return mode;
 }
 
-// A file that names a mode is kept unless --ask; a missing or broken one is asked about.
+// A file that names a mode is kept unless --ask, whose Enter keeps it too; a missing or broken
+// one is asked about.
 function ask(current, flags, question, choices, fallback) {
   if (flags.yes || flags.noOptional || !canPrompt()) return null;
   if (current?.mode && !flags.ask) return null;
-  return askChoice(question, choices, fallback);
+  return askChoice(question, choices, current?.mode ?? fallback);
 }

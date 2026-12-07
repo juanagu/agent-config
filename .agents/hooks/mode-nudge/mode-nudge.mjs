@@ -19,14 +19,15 @@ const RULES = {
   enterprise: "follow the enterprise column of AGENTS.md → Modes on top of every other rule",
 };
 
-function invalidText(file, invalid) {
-  if (invalid === modes?.GIT_UNREADABLE) return "git did not answer in time to read this project's mode from trunk, so startup applies for this session.";
-  return `${file} holds ${invalid}, which is not a mode it can set (a project: poc, startup or enterprise; the machine default: startup or enterprise), so startup applies: tell the user.`;
+// Startup, or enterprise when the machine default is: a failure never relaxes a rule.
+function invalidText(mode, file, invalid) {
+  if (invalid === modes?.GIT_UNREADABLE) return `git could not read this project's mode from trunk (an error or a timeout), so ${mode} applies for this session.`;
+  return `${file} holds ${invalid}, which is not a mode it can set (a project: poc, startup or enterprise; the machine default: startup or enterprise), so ${mode} applies: tell the user.`;
 }
 
 // `pending` is the mode the working tree's file names when trunk's copy says otherwise.
 export function nudgeText({ mode, file, invalid }, pending = null) {
-  if (invalid) return invalidText(file, invalid);
+  if (invalid) return invalidText(mode, file, invalid);
   const waiting = pending ? `The working tree's .agents/mode.json says ${pending}, but trunk's copy does not: ${mode} applies until that change lands on trunk.` : "";
   if (!RULES[mode]) return waiting;
   return `This project runs in ${mode} mode (from ${file}): ${RULES[mode]}. Changing the mode is the user's call.${waiting ? ` ${waiting}` : ""}`;
@@ -52,9 +53,11 @@ export function describe(start, env) {
   const projectDir = modes.findProjectDir(start);
   const home = modes.modeHome(env);
   if (!projectDir || !modes.isGitRepo(projectDir)) return nudgeText(modes.resolveMode({ projectDir, home }));
-  const effective = modes.resolveMode({ projectDir, home, readProject: () => modes.readCommittedMode(projectDir) });
+  const committed = modes.readCommittedMode(projectDir);
+  const effective = modes.resolveMode({ projectDir, home, readProject: () => committed });
   const working = modes.readModeFile(modes.projectModeFile(projectDir))?.mode ?? null;
-  return nudgeText(effective, working && working !== effective.mode ? working : null);
+  const unread = committed?.invalid === modes.GIT_UNREADABLE;
+  return nudgeText(effective, working && !unread && working !== committed?.mode ? working : null);
 }
 
 // The folder comes from the payload, then CLAUDE_PROJECT_DIR, then the process's own.
