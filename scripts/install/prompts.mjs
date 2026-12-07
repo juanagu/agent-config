@@ -16,8 +16,9 @@ export function parseChoice(answer, choices, fallback) {
   return choices.find((choice) => choice === text) ?? choices.find((choice) => choice.startsWith(text)) ?? null;
 }
 
-// One of `choices`, asked at the terminal until an answer names one (the fallback after a few
-// tries). Callers check canPrompt() first: there is no saved answer here.
+// One of `choices`, asked at the terminal until an answer names one; null after a few answers
+// that name none, so nobody's choice is recorded by default. Callers check canPrompt() first:
+// there is no saved answer here.
 export async function askChoice(question, choices, fallback) {
   const rl = createInterface({ input: stdin, output: stdout });
   try {
@@ -25,7 +26,7 @@ export async function askChoice(question, choices, fallback) {
       const choice = parseChoice(await rl.question(`${question} [${choices.join("/")}, default ${fallback}] `), choices, fallback);
       if (choice) return choice;
     }
-    return fallback;
+    return null;
   } finally {
     rl.close();
   }

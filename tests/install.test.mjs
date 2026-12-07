@@ -57,8 +57,8 @@ function withStubOnPath(t, name) {
 const guardCommand = (clone, tool) => `node "${posix(clone)}/.agents/hooks/git-guard/git-guard.mjs" --tool ${tool}`;
 const nudgeCommand = (clone, tool, name = "audit") => `node "${posix(clone)}/.agents/hooks/${name}-nudge/${name}-nudge.mjs" --tool ${tool}`;
 const modeCommand = (clone, tool) => nudgeCommand(clone, tool, "mode");
-// The mode nudge is essential, so --no-optional adds it too.
-const modeEntry = (clone) => ({ matcher: "startup", hooks: [{ type: "command", command: modeCommand(clone, "claude"), timeout: 5 }] });
+// The mode nudge is essential, so --no-optional adds it too, and fires after /clear and /compact.
+const modeEntry = (clone) => ({ matcher: "startup|clear|compact", hooks: [{ type: "command", command: modeCommand(clone, "claude"), timeout: 5 }] });
 const ATTRIBUTION_OFF = { commit: "", pr: "", sessionUrl: false };
 const GUARD_RELATIVE = "node .agents/hooks/git-guard/git-guard.mjs";
 
@@ -1015,11 +1015,24 @@ test("--project --mode writes the project's mode and copies the resolver the gua
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" });
   assert.ok(existsSync(join(dir, ".agents", "hooks", "mode.mjs")));
   assert.match(result.stdout, /Set the project's mode to poc/);
+  assert.match(result.stdout, /Commit \.agents[\\/]mode\.json to trunk/);
 
   assert.equal(project(clone, dir, "--tool", "claude").status, 0, "a run without --mode");
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" }, "keeps the mode");
   assert.equal(project(clone, dir, "--tool", "claude", "--mode", "enterprise").status, 0);
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "enterprise" }, "--mode changes it");
+});
+
+test("--project into a folder inside a repository warns that only the root's mode file is read", (t) => {
+  const clone = makeFixtureClone(t);
+  const repo = freshDir(t);
+  mkdirSync(join(repo, ".git"));
+  const sub = join(repo, "packages", "app");
+  mkdirSync(sub, { recursive: true });
+  const result = project(clone, sub, "--tool", "claude", "--mode", "poc");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /is inside the repository at .*, and the mode is read from .*mode\.json only/);
+  assert.doesNotMatch(project(clone, repo, "--tool", "claude", "--mode", "poc").stderr, /inside the repository/);
 });
 
 test("without --mode or a terminal nothing is written, and the run says startup applies", (t) => {

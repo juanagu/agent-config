@@ -3,8 +3,8 @@
 // from a version without modes asks once. --mode answers without asking; --yes, --no-optional and
 // a run without a terminal write nothing, which leaves startup, the strict default, in force.
 import { existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { DEFAULT_MODE, MODES, machineModeFile, projectModeFile, readModeFile } from "../../.agents/hooks/mode.mjs";
+import { dirname, resolve } from "node:path";
+import { DEFAULT_MODE, MODES, PROJECT_MODE_FILE, findProjectDir, isGitRepo, machineModeFile, projectModeFile, readModeFile } from "../../.agents/hooks/mode.mjs";
 import { writeJson } from "./json.mjs";
 import { askChoice, canPrompt } from "./prompts.mjs";
 
@@ -19,13 +19,20 @@ export function setMachineMode(home, flags) {
 }
 
 // The question's default is the machine's, so a team that installs into many projects answers
-// with Enter.
-export function setProjectMode(projectDir, home, flags) {
-  return setMode(projectModeFile(projectDir), flags, {
+// with Enter. The guard reads the file at the repository's root as committed on trunk, so the
+// run says so, and warns when the target is a folder inside a repository.
+export async function setProjectMode(projectDir, home, flags) {
+  const root = findProjectDir(projectDir);
+  if (root && isGitRepo(root) && resolve(root) !== resolve(projectDir)) {
+    console.warn(`Warning: ${projectDir} is inside the repository at ${root}, and the mode is read from ${projectModeFile(root)} only.`);
+  }
+  const mode = await setMode(projectModeFile(projectDir), flags, {
     question: `Mode for this project (${SUMMARY})?`,
     fallback: readModeFile(machineModeFile(home))?.mode ?? DEFAULT_MODE,
     label: "the project's mode",
   });
+  if (mode) console.log(`Commit ${PROJECT_MODE_FILE} to trunk, through a PR or by hand: the git guard and the mode nudge read the copy there, so the mode takes effect once it lands.`);
+  return mode;
 }
 
 // Returns the mode written, or null when the file was left as it was.

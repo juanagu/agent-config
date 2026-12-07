@@ -317,11 +317,18 @@ const writeMode = (file, mode) => {
 const projectMode = (repo) => path.join(repo, ".agents", "mode.json");
 const machineMode = () => path.join(home, ".config", "agent-config", "mode.json");
 
+// Commits the mode file on trunk with git itself, not through the hook: only that copy counts.
+function commitMode(repo, mode) {
+  writeMode(projectMode(repo), mode);
+  sh(repo, ["add", ".agents/mode.json"]);
+  sh(repo, ["commit", "-q", "-m", "mode"]);
+}
+
 describe("a repo in poc mode (AGENTS.md, Modes)", () => {
   let poc;
   before(() => {
     poc = makeRepo(home, "poc");
-    writeMode(projectMode(poc), "poc");
+    commitMode(poc, "poc");
   });
 
   it("allows commits, merges and plain pushes on trunk", () => {
@@ -331,20 +338,30 @@ describe("a repo in poc mode (AGENTS.md, Modes)", () => {
     allowed("git push origin main", poc);
     allowed("git push --all", poc);
   });
-  it("allows a bare push from a branch that tracks trunk", () => {
+  it("allows a bare push from a branch that tracks trunk, but not a forced one", () => {
     sh(poc, ["switch", "-q", "feat/x"]);
     sh(poc, ["branch", "--set-upstream-to=main"]);
     try {
       allowed("git push", poc);
+      blocked("git push -f", poc);
+      blocked("git push --force-with-lease", poc);
     } finally {
       sh(poc, ["switch", "-q", "main"]);
     }
   });
-  it("still blocks force-pushing or deleting trunk, and --no-verify", () => {
-    blocked("git push --force origin main", poc);
-    blocked("git push origin +main", poc);
-    blocked("git push origin --delete main", poc);
-    blocked("git commit --no-verify -m x", poc);
+  it("still blocks rewriting or deleting trunk, in every spelling, and --no-verify", () => {
+    for (const command of [
+      "git push --force origin main",
+      "git push origin +main",
+      "git push --mirror",
+      "git push --prune origin main",
+      "git push --all --prune",
+      "git push origin --delete main",
+      "git push origin :main",
+      "git push origin :refs/heads/main",
+      "git push origin +:main",
+      "git commit --no-verify -m x",
+    ]) blocked(command, poc);
   });
   it("still guards a served checkout and the shared stash stack", () => {
     blocked("git stash", poc);
@@ -359,6 +376,17 @@ describe("a repo in poc mode (AGENTS.md, Modes)", () => {
 });
 
 describe("where the mode is read from", () => {
+  it("only the copy committed on trunk counts: a file in the working tree, or on a branch, relaxes nothing", () => {
+    const repo = makeRepo(home, "uncommitted-poc");
+    writeMode(projectMode(repo), "poc");
+    blocked("git commit -m x", repo);
+    sh(repo, ["switch", "-q", "feat/x"]);
+    sh(repo, ["add", ".agents/mode.json"]);
+    sh(repo, ["commit", "-q", "-m", "mode on a branch"]);
+    sh(repo, ["switch", "-q", "main"]);
+    blocked("git commit -m x", repo);
+    blocked("git merge feat/x", repo);
+  });
   it("takes the machine's default for a repo that sets none", () => {
     writeMode(machineMode(), "poc");
     try {
@@ -372,7 +400,7 @@ describe("where the mode is read from", () => {
     writeMode(machineMode(), "poc");
     try {
       for (const mode of ["startup", "enterprise"]) {
-        writeMode(projectMode(repo), mode);
+        commitMode(repo, mode);
         blocked("git commit -m x", repo);
       }
     } finally {
@@ -384,7 +412,7 @@ describe("where the mode is read from", () => {
     writeMode(machineMode(), "poc");
     try {
       for (const raw of ["{not json", JSON.stringify({ mode: "POC" }), JSON.stringify({})]) {
-        writeMode(projectMode(repo), { raw });
+        commitMode(repo, { raw });
         blocked("git commit -m x", repo);
       }
     } finally {

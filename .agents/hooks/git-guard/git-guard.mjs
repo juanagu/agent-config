@@ -5,8 +5,9 @@
 //   - no commit, merge, rebase, cherry-pick, revert or am while on trunk
 //   - no push straight to trunk, no force-push to or deletion of it, no bare push from a branch whose
 //     upstream is trunk (it lands there under push.default=upstream)
-//   - in a repo whose mode is poc (../mode.mjs, AGENTS.md → Modes) the two rules above allow commits
-//     and plain pushes on trunk; force-pushing and deleting it stay blocked, and so does the rest
+//   - in a repo whose mode is poc (../mode.mjs, AGENTS.md → Modes; only the mode file committed on
+//     trunk counts) the two rules above allow commits and plain pushes on trunk; deleting it (`:main`
+//     included) and rewriting it (a force, `+`, --mirror, --prune) stay blocked, and so does the rest
 //   - no --no-verify, commit -n, or a -c override that disables hooks or signing
 //   - no branch switch in a checkout listed in ~/.config/agent-config/git-guard.json (it serves a dev
 //     server), `gh pr checkout` and `git stash branch` included, and no stash push (a bare `git stash`
@@ -24,7 +25,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ADAPTERS } from "./adapters.mjs";
-import { CONFIG_HINT, guardHome, readConfig } from "./config.mjs";
+import { CONFIG_HINT, readConfig } from "./config.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
 import {
   hasShortFlag,
@@ -151,26 +152,36 @@ function isHead(ref) {
   return ref === "HEAD" || ref === "@" || /^(HEAD|@)[~^]/.test(ref);
 }
 
-// `trunkOpen`: the repo is a poc, so a plain push may land on trunk; rewriting or deleting it may not.
+// `:main` pushes nothing to main, which deletes it.
+const deletesBy = (ref, trunk) => ref.replace(/^\+/, "").startsWith(":") && destinationOf(ref) === trunk;
+
+// `trunkOpen`: the repo is a poc, so a plain push may land on trunk. Deleting it, or rewriting it
+// (a force, a `+` refspec, --mirror, --prune), may not, in any mode.
 function pushReason(rest, onTrunk, trunk, upstream, trunkOpen) {
   const refs = positionals(rest);
   const named = refs.some((a) => destinationOf(a) === trunk || (isHead(a) && onTrunk));
-  if (rest.includes("--delete") || rest.includes("-d")) {
-    return named ? `Deleting the remote ${trunk} isn't allowed.` : null;
-  }
+  const deleting = `Deleting the remote ${trunk} isn't allowed.`;
+  if (rest.includes("--delete") || rest.includes("-d")) return named ? deleting : null;
+  if (refs.some((a) => deletesBy(a, trunk))) return deleting;
   const everything = rest.includes("--all") || rest.includes("--mirror");
   const bare = refs.length <= 1 && !rest.includes("--tags");
-  if (bare && !onTrunk && upstream === trunk && !trunkOpen) {
-    return `This branch tracks ${trunk}, so a bare git push lands on it under push.default=upstream (and refuses under simple). Push with git push -u origin <branch>.`;
+  const rewrites = isForce(rest) || refs.some((a) => a.startsWith("+")) || rest.includes("--mirror") || rest.includes("--prune");
+  const force = `Force-pushing ${trunk} rewrites shared history. Not allowed.`;
+  if (bare && !onTrunk && upstream === trunk) {
+    if (!trunkOpen) return `This branch tracks ${trunk}, so a bare git push lands on it under push.default=upstream (and refuses under simple). Push with git push -u origin <branch>.`;
+    return rewrites ? force : null;
   }
   if (!named && !(bare && onTrunk) && !everything) return null;
-  if (isForce(rest) || refs.some((a) => a.startsWith("+"))) return `Force-pushing ${trunk} rewrites shared history. Not allowed.`;
+  if (rewrites) return force;
   return trunkOpen ? null : `Pushing straight to ${trunk} bypasses the PR gate. Push a branch and open a PR.`;
 }
 
-// True when the repo at `toplevel` runs in poc mode, the one mode with no PR gate.
-function isPoc(toplevel) {
-  return modes?.resolveMode({ projectDir: toplevel, home: guardHome() }).mode === "poc";
+// True when the repo at `toplevel` runs in poc mode, the one mode with no PR gate. Only the mode
+// file committed on trunk counts, so writing one in the working tree relaxes nothing.
+function isPoc(toplevel, trunk) {
+  if (!modes) return false;
+  const readProject = () => modes.readCommittedMode(toplevel, trunk);
+  return modes.resolveMode({ projectDir: toplevel, home: modes.modeHome(), readProject }).mode === "poc";
 }
 
 // The one worktree recipe. AGENTS.md's Workflow section quotes it; keep the two equal.
@@ -298,10 +309,10 @@ function checkGit(parsedGit, dir, state) {
   const onTrunk = branch === trunk;
   const served = isServed(state, key);
 
-  if (WRITES_COMMITS.has(sub) && onTrunk && !isPoc(toplevel)) {
+  if (WRITES_COMMITS.has(sub) && onTrunk && !isPoc(toplevel, trunk)) {
     return `You are on ${branch}. Writing commits to trunk locally (${sub}) bypasses the PR gate: git switch -c <type>/<name> first, then open a PR.`;
   }
-  if (sub === "push") return pushReason(rest, onTrunk, trunk, upstreamOf(dir, branch), isPoc(toplevel));
+  if (sub === "push") return pushReason(rest, onTrunk, trunk, upstreamOf(dir, branch), isPoc(toplevel, trunk));
   if (sub === "switch" || sub === "checkout") {
     const target = switchTarget(dir, sub, rest);
     if (!target) return null;
