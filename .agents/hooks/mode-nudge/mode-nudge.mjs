@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Session-start hook: names the project's mode (AGENTS.md, Modes) when it is poc or enterprise,
-// says so when a mode file holds something that is not a mode, and says when the working tree's
-// file names a mode trunk's copy does not yet; for startup, the standards as written, it prints
-// nothing. It reads the session's payload for its folder, the two mode files and, in a git repo,
-// trunk's copy; never the network, and it always exits 0.
+// Session-start hook: names the project's mode (AGENTS.md, Modes) when it is poc or enterprise, or
+// what keeps it at startup; for startup as such it prints nothing. It always exits 0, and finishes
+// its git calls inside the tool's hook timeout.
 //
 //   node mode-nudge.mjs --tool claude|cursor|copilot|antigravity
 import { readFileSync } from "node:fs";
+
+// Under the 5-second timeout the installer registers, with room for node to start.
+const GIT_BUDGET_MS = 4000;
 
 // Loaded when the hook runs rather than imported, so a missing file silences the hook instead of
 // crashing a session.
@@ -18,9 +19,14 @@ const RULES = {
   enterprise: "follow the enterprise column of AGENTS.md → Modes on top of every other rule",
 };
 
+function invalidText(file, invalid) {
+  if (invalid === modes?.GIT_UNREADABLE) return "git did not answer in time to read this project's mode from trunk, so startup applies for this session.";
+  return `${file} holds ${invalid}, which is not a mode it can set (a project: poc, startup or enterprise; the machine default: startup or enterprise), so startup applies: tell the user.`;
+}
+
 // `pending` is the mode the working tree's file names when trunk's copy says otherwise.
 export function nudgeText({ mode, file, invalid }, pending = null) {
-  if (invalid) return `${file} should name a mode (poc, startup or enterprise) but holds ${invalid}, so startup applies: tell the user.`;
+  if (invalid) return invalidText(file, invalid);
   const waiting = pending ? `The working tree's .agents/mode.json says ${pending}, but trunk's copy does not: ${mode} applies until that change lands on trunk.` : "";
   if (!RULES[mode]) return waiting;
   return `This project runs in ${mode} mode (from ${file}): ${RULES[mode]}. Changing the mode is the user's call.${waiting ? ` ${waiting}` : ""}`;
@@ -60,6 +66,7 @@ export function run(argv = process.argv.slice(2), env = process.env, cwd = proce
 
 if (shared?.invokedDirectly(import.meta.url)) {
   try {
+    modes?.setDeadline(GIT_BUDGET_MS);
     const out = run(process.argv.slice(2), process.env, process.cwd(), readPayload());
     if (out) process.stdout.write(`${out}\n`);
   } catch {

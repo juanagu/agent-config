@@ -390,36 +390,19 @@ describe("where the mode is read from", () => {
     blocked("git commit -m x", repo);
     blocked("git merge feat/x", repo);
   });
-  it("takes the machine's default for a repo that sets none", () => {
+  it("never takes poc from the machine's default: a repo that sets none stays guarded", () => {
     writeMode(machineMode(), "poc");
     try {
-      allowed("git commit -m x", plainRepo);
+      blocked("git commit -m x", plainRepo);
     } finally {
       rmSync(machineMode());
     }
   });
-  it("lets a project's startup or enterprise beat a poc machine default", () => {
+  it("guards a project whose committed mode is startup, enterprise or broken", () => {
     const repo = makeRepo(home, "declared");
-    writeMode(machineMode(), "poc");
-    try {
-      for (const mode of ["startup", "enterprise"]) {
-        commitMode(repo, mode);
-        blocked("git commit -m x", repo);
-      }
-    } finally {
-      rmSync(machineMode());
-    }
-  });
-  it("guards as startup when the project's file is broken, whatever the machine says", () => {
-    const repo = makeRepo(home, "broken-mode");
-    writeMode(machineMode(), "poc");
-    try {
-      for (const raw of ["{not json", JSON.stringify({ mode: "POC" }), JSON.stringify({})]) {
-        commitMode(repo, { raw });
-        blocked("git commit -m x", repo);
-      }
-    } finally {
-      rmSync(machineMode());
+    for (const mode of ["startup", "enterprise", { raw: "{not json" }, { raw: JSON.stringify({ mode: "POC" }) }, { raw: JSON.stringify({}) }]) {
+      commitMode(repo, mode);
+      blocked("git commit -m x", repo);
     }
   });
 });

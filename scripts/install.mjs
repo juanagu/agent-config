@@ -11,6 +11,7 @@ import { HELP, parseArgs } from "./install/args.mjs";
 import { gitPull, hasCommand, offDefaultBranchWarning, runNode } from "./install/env.mjs";
 import { checkGitIdentity } from "./install/git-identity.mjs";
 import { installGlobal } from "./install/global.mjs";
+import { modeHome } from "../.agents/hooks/mode.mjs";
 import { setMachineMode } from "./install/mode.mjs";
 import { createPrompter } from "./install/prompts.mjs";
 import { installProject } from "./install/project.mjs";
@@ -47,7 +48,8 @@ async function installEverywhere(flags) {
     installed[tool] = await installGlobal(tool, repoDir, home, prompter, flags);
     prompter.save();
   }
-  await setMachineMode(home, flags);
+  // The file the guard and the mode nudge read, which an override of their home moves.
+  await setMachineMode(flags.home ?? modeHome(), flags);
   const failed = flags.skipSkills ? [] : await installSkills(prompter, home, installed);
   checkGitIdentity(home);
   prompter.save();

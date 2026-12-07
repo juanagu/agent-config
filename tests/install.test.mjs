@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -1015,7 +1015,7 @@ test("--project --mode writes the project's mode and copies the resolver the gua
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" });
   assert.ok(existsSync(join(dir, ".agents", "hooks", "mode.mjs")));
   assert.match(result.stdout, /Set the project's mode to poc/);
-  assert.match(result.stdout, /Commit .*mode\.json to trunk/);
+  assert.doesNotMatch(result.stdout, /copy does not/, "no trunk to land on outside a repository");
 
   assert.equal(project(clone, dir, "--tool", "claude").status, 0, "a run without --mode");
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" }, "keeps the mode");
@@ -1036,6 +1036,32 @@ test("--project into a folder inside a repository writes the mode at the reposit
   assert.ok(!existsSync(modeFileIn(sub)));
 });
 
+test("in a repository, every run says how to land a mode trunk does not have yet, until it lands", (t) => {
+  const clone = makeFixtureClone(t);
+  const repo = freshDir(t);
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "t");
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  const first = project(clone, repo, "--tool", "claude", "--mode", "poc");
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /says poc, but main's copy does not: commit it on main\. Until then, the mode on main applies/);
+  assert.match(project(clone, repo, "--tool", "claude").stdout, /says poc, but main's copy does not/, "a re-run still says it");
+  git("add", ".agents/mode.json");
+  git("commit", "-q", "-m", "mode");
+  assert.doesNotMatch(project(clone, repo, "--tool", "claude").stdout, /copy does not/);
+});
+
+test("poc is never the machine default: --global --mode poc fails before anything is touched", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const result = claudeHome(clone, home, "--mode", "poc");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /poc is set per project \(--project\), never as the machine default/);
+  assert.deepEqual(readdirSync(home), []);
+});
+
 test("a mode file that names no mode is reported, and --mode replaces it", (t) => {
   const clone = makeFixtureClone(t);
   const dir = freshDir(t);
@@ -1043,7 +1069,7 @@ test("a mode file that names no mode is reported, and --mode replaces it", (t) =
   writeFileSync(modeFileIn(dir), '{"mode":"POC"}');
   const result = project(clone, dir, "--tool", "claude");
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /holds "POC", not a mode, so startup applies until it is fixed/);
+  assert.match(result.stdout, /holds "POC", not a mode it can set, so startup applies until it is fixed/);
   assert.equal(project(clone, dir, "--tool", "claude", "--mode", "poc").status, 0);
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" });
 });

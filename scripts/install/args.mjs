@@ -18,8 +18,9 @@ Modes (--global is the default):
 Options:
   --tool <name>         one of ${TOOLS.join(", ")}; repeatable; default: all
   --mode <name>         one of ${MODES.join(", ")} (AGENTS.md, Modes). With --project, the
-                        project's mode, written to .agents/mode.json; with --global, the
-                        default for projects that set none, written to
+                        project's mode, written to .agents/mode.json at the repository's
+                        root; with --global, the default for projects that set none
+                        (startup or enterprise only), written to
                         ~/.config/agent-config/mode.json. Without it the installer asks
                         when the file is missing; with no terminal, startup applies
   --force               project mode: overwrite files whose content differs
@@ -93,6 +94,7 @@ export function parseArgs(argv) {
     else throw new Error(`Unknown option ${arg}. Try --help.`);
   }
   if (flags.global && flags.project !== null) throw new Error("--global and --project cannot be combined.");
+  if (flags.mode === "poc" && flags.project === null) throw new Error("poc is set per project (--project), never as the machine default.");
   if (flags.tools.length === 0) flags.tools = [...TOOLS];
   return flags;
 }

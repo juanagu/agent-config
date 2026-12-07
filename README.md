@@ -45,7 +45,7 @@ npx -y github:juanagu/agent-config -- --global --tool claude
 
 Or copy by hand: the repository root *is* the install. `AGENTS.md`, `.agents/`, and the folder for your tool (`.claude/`, `.cursor/`, `.github/`) at the same paths in your project is all the installer does.
 
-The installer asks once which mode applies: for a project, its own (written to `.agents/mode.json`, committed); globally, the default for projects that set none. `--mode poc|startup|enterprise` answers without asking, and without an answer it is startup.
+The installer asks once which mode applies: for a project, its own (written to `.agents/mode.json`, committed); globally, the default for projects that set none (startup or enterprise; poc is only ever chosen per project). `--mode poc|startup|enterprise` answers without asking, and without an answer it is startup.
 
 Requires Node.js 22+ and `git`. Then read the guide for your tool: [Claude Code](docs/claude-code.md), [Cursor](docs/cursor.md), [GitHub Copilot](docs/copilot.md), [Antigravity CLI](docs/antigravity.md). Each one says what loads where, how to invoke things, how to check it worked, and what bites.
 

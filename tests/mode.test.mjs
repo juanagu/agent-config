@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_MODE, findProjectDir, machineModeFile, projectModeFile, readCommittedMode, readModeFile, resolveMode } from "../.agents/hooks/mode.mjs";
+import { DEFAULT_MODE, GIT_UNREADABLE, findProjectDir, machineModeFile, projectModeFile, readCommittedMode, readModeFile, resolveMode, setDeadline } from "../.agents/hooks/mode.mjs";
 import { nudgeText, payloadFolder, run } from "../.agents/hooks/mode-nudge/mode-nudge.mjs";
 import { parseChoice } from "../scripts/install/prompts.mjs";
 
@@ -63,6 +63,12 @@ test("the project's file wins, then the machine's, then startup; a broken projec
 
   write(projectModeFile(project), modeJson("relaxed"));
   assert.deepEqual(resolveMode({ projectDir: project, home }), { mode: "startup", file: projectModeFile(project), invalid: '"relaxed"' });
+});
+
+test("poc is never a machine default: a machine file that says poc means startup", (t) => {
+  const home = join(scratch(t), "home");
+  write(machineModeFile(home), modeJson("poc"));
+  assert.deepEqual(resolveMode({ projectDir: null, home }), { mode: "startup", file: machineModeFile(home), invalid: '"poc"' });
 });
 
 // A real repository with one commit on main, as the guard and the nudge read trunk through git.
@@ -132,7 +138,10 @@ test("the nudge is quiet for startup and names poc, enterprise, a broken file an
   assert.match(poc, /the user's call/);
   assert.match(nudgeText({ mode: "enterprise", file: "/m.json", invalid: null }), /enterprise column .* on top of every other rule/);
   const broken = nudgeText({ mode: "startup", file: "/p/.agents/mode.json", invalid: '"POC"' });
-  assert.match(broken, /holds "POC", so startup applies: tell the user/);
+  assert.match(broken, /holds "POC", which is not a mode it can set .* so startup applies: tell the user/);
+  const slowGit = nudgeText({ mode: "startup", file: "/p/.agents/mode.json", invalid: "unreadable (git did not answer)" });
+  assert.match(slowGit, /^git did not answer in time .* startup applies for this session/);
+  assert.doesNotMatch(slowGit, /tell the user/, "a slow git is not a broken file");
   const pending = nudgeText({ mode: "startup", file: null, invalid: null }, "poc");
   assert.match(pending, /says poc, but trunk's copy does not: startup applies until that change lands on trunk/);
 });
@@ -179,20 +188,35 @@ test("a typed mode is a full name or its start, empty is the default, anything e
   assert.equal(parseChoice("x", modes, "startup"), null);
 });
 
-test("a git that does not answer makes the committed mode unreadable, which is startup, not the machine's poc", (t) => {
+test("a git that does not answer, or answers with an error, makes the committed mode unreadable: startup, not the machine's default", (t) => {
   const dir = scratch(t);
   const home = join(dir, "home");
   const repo = join(dir, "repo");
   const git = gitRepo(repo);
-  commitMode(repo, git, "enterprise");
-  write(machineModeFile(home), modeJson("poc"));
+  commitMode(repo, git, "poc");
+  write(machineModeFile(home), modeJson("enterprise"));
   const path = process.env.PATH;
   process.env.PATH = "";
   try {
     const found = readCommittedMode(repo, "main");
-    assert.match(found.invalid, /unreadable/);
+    assert.equal(found.invalid, GIT_UNREADABLE);
     assert.equal(resolveMode({ projectDir: repo, home, readProject: () => found }).mode, "startup");
   } finally {
     process.env.PATH = path;
   }
+  const notARepo = join(dir, "plain");
+  mkdirSync(notARepo);
+  assert.equal(readCommittedMode(notARepo, "main").invalid, GIT_UNREADABLE, "git's 128 is not a missing ref");
+});
+
+test("the git calls stop at the deadline a hook sets", (t) => {
+  const repo = join(scratch(t), "repo");
+  commitMode(repo, gitRepo(repo), "poc");
+  setDeadline(0);
+  try {
+    assert.equal(readCommittedMode(repo, "main").invalid, GIT_UNREADABLE);
+  } finally {
+    setDeadline(Infinity);
+  }
+  assert.deepEqual(readCommittedMode(repo, "main"), { mode: "poc" });
 });
