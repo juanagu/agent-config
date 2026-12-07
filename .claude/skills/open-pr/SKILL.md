@@ -5,7 +5,7 @@ description: "Opens a pull request following this user's trunk-based-with-PR-gat
 
 # Open PR
 
-Create a pull request that fits this user's trunk-based development model (see `AGENTS.md`, Workflow): short-lived branches, small diffs, PR review gate before merging to trunk, incomplete work shipped behind a feature flag rather than left in a long-lived branch.
+Create a pull request that fits this user's trunk-based development model (see `AGENTS.md`, Workflow): short-lived branches, small diffs, PR review gate before merging to trunk, incomplete work shipped behind a feature flag rather than left in a long-lived branch. A poc needs no PR (`AGENTS.md`, Modes): open one there only when the user asks, or for the PR that graduates it.
 
 ## Quick start
 

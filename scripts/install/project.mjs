@@ -2,14 +2,19 @@
 // registration file the project already has is merged, not compared: it is the project's
 // settings with our one entry added or re-pointed.
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createCopier, toRelative } from "./copy.mjs";
 import { readJson, writeJson } from "./json.mjs";
+import { setProjectMode } from "./mode.mjs";
 import { registerGuard } from "./settings.mjs";
 import { REGISTRATION_FILES, projectFiles } from "./targets.mjs";
 
-export function installProject(repoDir, { project, tools, force }) {
+// The mode is asked first, so a run that stops on a conflict still records it.
+export async function installProject(repoDir, flags) {
+  const { project, tools, force } = flags;
   const target = resolve(project);
+  await setProjectMode(target, flags.home ?? homedir(), flags);
   const files = projectFiles(tools);
   const missing = files.filter((file) => !existsSync(join(repoDir, file)));
   if (missing.length) throw new Error(`Missing in ${repoDir}: ${missing.join(", ")}. Run npm run build first.`);

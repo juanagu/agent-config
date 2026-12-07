@@ -18,11 +18,12 @@ Node.js 22+ and `git` are the only requirements. The pre-push hook (`.githooks/p
 | Change | Edit | Then |
 | --- | --- | --- |
 | a rule | `AGENTS.md` | `npm test` |
-| the disk-space nudge and the `docker-reclaim` skill | `.agents/hooks/disk-nudge/disk-nudge.mjs`, `.agents/hooks/session-answer.mjs` (shared with the audit nudge), `.agents/skills/docker-reclaim/reclaim.mjs`, the registration in `scripts/install/nudge.mjs`; tests in `tests/disk-nudge.test.mjs`, `tests/docker-reclaim.test.mjs` and `tests/install.test.mjs` | `npm test` |
+| the disk-space nudge and the `docker-reclaim` skill | `.agents/hooks/disk-nudge/disk-nudge.mjs`, `.agents/hooks/session-answer.mjs` (shared with the audit and mode nudges), `.agents/skills/docker-reclaim/reclaim.mjs`, the registration in `scripts/install/nudge.mjs`; tests in `tests/disk-nudge.test.mjs`, `tests/docker-reclaim.test.mjs` and `tests/install.test.mjs` | `npm test` |
 | an agent | `agents/<name>.md` (never a file under `.claude/`, `.cursor/`, `.github/agents/` or `.agents/agents/`: those are generated) | `npm run build && npm test`; for a change to its behaviour or description, run its evals before and after ([docs/agent-evals.md](docs/agent-evals.md)) |
 | a skill | `.agents/skills/<name>/` (never `.claude/skills/`) | `npm run build && npm test` |
 | how a tool's agent file is written | `scripts/build/targets.mjs` → `AGENT_TARGETS` | `npm run build && npm test` |
 | the hook's rules | `.agents/hooks/git-guard/git-guard.mjs`, test first in `git-guard.test.mjs`, with the spellings [docs/git-guard.md](docs/git-guard.md) lists | `npm test` |
+| the modes | `AGENTS.md` → Modes; `.agents/hooks/mode.mjs` (the resolver), `.agents/hooks/mode-nudge/mode-nudge.mjs`, the guard's poc rules in `git-guard.mjs`, the question in `scripts/install/mode.mjs`; tests in `tests/mode.test.mjs`, `git-guard.test.mjs` and `tests/install.test.mjs` | `npm test` |
 | the dependency-audit nudge | `.agents/hooks/audit-nudge/audit-nudge.mjs` (each tool's answer), its registration in `scripts/install/nudge.mjs`; tests in `tests/audit-nudge.test.mjs` and `tests/install.test.mjs` | `npm test` |
 | how a tool registers or answers the hook | `scripts/build/targets.mjs` → `HOOK_TARGETS`; the adapter in `git-guard.mjs` | `npm run build && npm test` |
 | what a tool reads | `docs/compatibility.md`, with the documentation link and today's date | |

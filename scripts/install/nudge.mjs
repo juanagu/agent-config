@@ -1,7 +1,8 @@
-// The session-start nudges (the weekly dependency audit, low disk space): hooks registered at user
-// level only, because what they read (a date, the home drive) belongs to the machine, not to a
-// project. Each tool's entry is added once, re-pointed when it names an older clone, removed when
-// the user declines it, and the rest of the user's file is left alone.
+// The session-start nudges (the weekly dependency audit, low disk space, the project's mode): hooks
+// registered at user level only, because what they read (a date, the home drive, the machine's
+// default mode) belongs to the machine; the mode nudge also reads the project's file. Each tool's
+// entry is added once, re-pointed when it names an older clone, removed when the user declines it,
+// and the rest of the user's file is left alone.
 import { join } from "node:path";
 import { toPosix } from "./paths.mjs";
 import { arrayAt, isObject, repointCommands, runsScript } from "./settings.mjs";
@@ -28,6 +29,17 @@ export const NUDGES = [
     file: "disk-nudge.json",
     group: "disk-nudge",
     question: "Add a low-disk-space warning at session start (it reads the free space of your home drive, no network)?",
+  },
+  // Essential: without it a poc or enterprise project's agent never hears its mode.
+  {
+    id: "mode",
+    decision: "modeNudge",
+    script: ".agents/hooks/mode-nudge/mode-nudge.mjs",
+    needle: "mode-nudge.mjs",
+    file: "mode-nudge.json",
+    group: "mode-nudge",
+    essential: true,
+    question: "Add the session-start line that tells the agent a project's mode when it is poc or enterprise (it reads two local files, no network)?",
   },
 ];
 

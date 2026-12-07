@@ -5,7 +5,7 @@ description: "The review loop and the merge gate: when a branch's review has con
 
 # Merge gate
 
-Merging is the user's call unless their standards grant it to the agent. Where they do, this is the gate. It exists because a PR merged on a hunch ("CI is probably fine", "one more pass would find nothing") is how a broken main reaches a demo.
+Merging is the user's call unless their standards grant it to the agent. Where they do, this is the gate. A poc has no gate: work lands on trunk (`AGENTS.md`, Modes). In enterprise mode a merge also needs a human's approval on the PR, whatever the agent was granted. It exists because a PR merged on a hunch ("CI is probably fine", "one more pass would find nothing") is how a broken main reaches a demo.
 
 ## The review loop is bounded
 

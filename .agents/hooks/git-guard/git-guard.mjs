@@ -5,6 +5,8 @@
 //   - no commit, merge, rebase, cherry-pick, revert or am while on trunk
 //   - no push straight to trunk, no force-push to or deletion of it, no bare push from a branch whose
 //     upstream is trunk (it lands there under push.default=upstream)
+//   - in a repo whose mode is poc (../mode.mjs, AGENTS.md → Modes) the two rules above allow commits
+//     and plain pushes on trunk; force-pushing and deleting it stay blocked, and so does the rest
 //   - no --no-verify, commit -n, or a -c override that disables hooks or signing
 //   - no branch switch in a checkout listed in ~/.config/agent-config/git-guard.json (it serves a dev
 //     server), `gh pr checkout` and `git stash branch` included, and no stash push (a bare `git stash`
@@ -22,7 +24,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ADAPTERS } from "./adapters.mjs";
-import { CONFIG_HINT, readConfig } from "./config.mjs";
+import { CONFIG_HINT, guardHome, readConfig } from "./config.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
 import {
   hasShortFlag,
@@ -47,6 +49,9 @@ const GH_VALUE_FLAGS = new Set(["-R", "--repo", "-b", "--branch"]);
 const CREATE_FLAGS = new Set(["-b", "-B", "-c", "-C", "--orphan"]);
 const DISABLING_CONFIG = /^(core\.hookspath|commit\.gpgsign|gpg\.)/i;
 const DEFAULT_TRUNKS = ["main", "master"];
+// Loaded rather than imported: without the file (an older project install) every repo is startup,
+// so a missing mode never relaxes a rule.
+const modes = await import("../mode.mjs").catch(() => null);
 
 function git(dir, args) {
   return execFileSync("git", ["-C", dir, ...args], {
@@ -146,7 +151,8 @@ function isHead(ref) {
   return ref === "HEAD" || ref === "@" || /^(HEAD|@)[~^]/.test(ref);
 }
 
-function pushReason(rest, onTrunk, trunk, upstream) {
+// `trunkOpen`: the repo is a poc, so a plain push may land on trunk; rewriting or deleting it may not.
+function pushReason(rest, onTrunk, trunk, upstream, trunkOpen) {
   const refs = positionals(rest);
   const named = refs.some((a) => destinationOf(a) === trunk || (isHead(a) && onTrunk));
   if (rest.includes("--delete") || rest.includes("-d")) {
@@ -154,13 +160,17 @@ function pushReason(rest, onTrunk, trunk, upstream) {
   }
   const everything = rest.includes("--all") || rest.includes("--mirror");
   const bare = refs.length <= 1 && !rest.includes("--tags");
-  if (bare && !onTrunk && upstream === trunk) {
+  if (bare && !onTrunk && upstream === trunk && !trunkOpen) {
     return `This branch tracks ${trunk}, so a bare git push lands on it under push.default=upstream (and refuses under simple). Push with git push -u origin <branch>.`;
   }
   if (!named && !(bare && onTrunk) && !everything) return null;
-  return isForce(rest) || refs.some((a) => a.startsWith("+"))
-    ? `Force-pushing ${trunk} rewrites shared history. Not allowed.`
-    : `Pushing straight to ${trunk} bypasses the PR gate. Push a branch and open a PR.`;
+  if (isForce(rest) || refs.some((a) => a.startsWith("+"))) return `Force-pushing ${trunk} rewrites shared history. Not allowed.`;
+  return trunkOpen ? null : `Pushing straight to ${trunk} bypasses the PR gate. Push a branch and open a PR.`;
+}
+
+// True when the repo at `toplevel` runs in poc mode, the one mode with no PR gate.
+function isPoc(toplevel) {
+  return modes?.resolveMode({ projectDir: toplevel, home: guardHome() }).mode === "poc";
 }
 
 // The one worktree recipe. AGENTS.md's Workflow section quotes it; keep the two equal.
@@ -288,10 +298,10 @@ function checkGit(parsedGit, dir, state) {
   const onTrunk = branch === trunk;
   const served = isServed(state, key);
 
-  if (WRITES_COMMITS.has(sub) && onTrunk) {
+  if (WRITES_COMMITS.has(sub) && onTrunk && !isPoc(toplevel)) {
     return `You are on ${branch}. Writing commits to trunk locally (${sub}) bypasses the PR gate: git switch -c <type>/<name> first, then open a PR.`;
   }
-  if (sub === "push") return pushReason(rest, onTrunk, trunk, upstreamOf(dir, branch));
+  if (sub === "push") return pushReason(rest, onTrunk, trunk, upstreamOf(dir, branch), isPoc(toplevel));
   if (sub === "switch" || sub === "checkout") {
     const target = switchTarget(dir, sub, rest);
     if (!target) return null;

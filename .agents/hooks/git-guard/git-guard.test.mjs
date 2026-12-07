@@ -310,6 +310,89 @@ describe("a branch whose upstream is trunk", () => {
   });
 });
 
+const writeMode = (file, mode) => {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, typeof mode === "string" ? JSON.stringify({ mode }) : mode.raw);
+};
+const projectMode = (repo) => path.join(repo, ".agents", "mode.json");
+const machineMode = () => path.join(home, ".config", "agent-config", "mode.json");
+
+describe("a repo in poc mode (AGENTS.md, Modes)", () => {
+  let poc;
+  before(() => {
+    poc = makeRepo(home, "poc");
+    writeMode(projectMode(poc), "poc");
+  });
+
+  it("allows commits, merges and plain pushes on trunk", () => {
+    allowed("git commit -m x", poc);
+    allowed("git merge feat/x", poc);
+    allowed("git push", poc);
+    allowed("git push origin main", poc);
+    allowed("git push --all", poc);
+  });
+  it("allows a bare push from a branch that tracks trunk", () => {
+    sh(poc, ["switch", "-q", "feat/x"]);
+    sh(poc, ["branch", "--set-upstream-to=main"]);
+    try {
+      allowed("git push", poc);
+    } finally {
+      sh(poc, ["switch", "-q", "main"]);
+    }
+  });
+  it("still blocks force-pushing or deleting trunk, and --no-verify", () => {
+    blocked("git push --force origin main", poc);
+    blocked("git push origin +main", poc);
+    blocked("git push origin --delete main", poc);
+    blocked("git commit --no-verify -m x", poc);
+  });
+  it("still guards a served checkout and the shared stash stack", () => {
+    blocked("git stash", poc);
+    writeFileSync(configFile(), JSON.stringify({ protectedCheckouts: [protectedRepo, poc] }));
+    try {
+      blocked("git switch feat/x", poc);
+    } finally {
+      writeFileSync(configFile(), JSON.stringify({ protectedCheckouts: [protectedRepo] }));
+    }
+  });
+  it("is the repo's own: another repo stays guarded", () => blocked("git commit -m x", plainRepo));
+});
+
+describe("where the mode is read from", () => {
+  it("takes the machine's default for a repo that sets none", () => {
+    writeMode(machineMode(), "poc");
+    try {
+      allowed("git commit -m x", plainRepo);
+    } finally {
+      rmSync(machineMode());
+    }
+  });
+  it("lets a project's startup or enterprise beat a poc machine default", () => {
+    const repo = makeRepo(home, "declared");
+    writeMode(machineMode(), "poc");
+    try {
+      for (const mode of ["startup", "enterprise"]) {
+        writeMode(projectMode(repo), mode);
+        blocked("git commit -m x", repo);
+      }
+    } finally {
+      rmSync(machineMode());
+    }
+  });
+  it("guards as startup when the project's file is broken, whatever the machine says", () => {
+    const repo = makeRepo(home, "broken-mode");
+    writeMode(machineMode(), "poc");
+    try {
+      for (const raw of ["{not json", JSON.stringify({ mode: "POC" }), JSON.stringify({})]) {
+        writeMode(projectMode(repo), { raw });
+        blocked("git commit -m x", repo);
+      }
+    } finally {
+      rmSync(machineMode());
+    }
+  });
+});
+
 describe("stash (any repo)", () => {
   it("blocks a bare stash, with or without flags", () => {
     blocked("git stash", plainRepo);
