@@ -40,7 +40,7 @@ Every project runs in one of three modes, chosen by what being wrong costs, not 
 
 **The same in every mode:** the code principles, feature folders and the dependency rule (cheap to keep, and they turn graduating into an added gate rather than a rewrite); secrets never in git; no PII in logs; the guard's other rules; visible choices go to the user.
 
-**Graduating a poc to startup** happens in one PR, opened on a branch because the mode is still poc: add the pre-push hook and CI from `templates/`; write a `feature_readme.md` for each feature; add the e2e smoke set; protect trunk on the remote; set the mode in `.agents/mode.json`; delete whatever the poc disproved. From the next change on, the PR gate applies.
+**Graduating a poc to startup** happens in one PR, opened on a branch because the mode is still poc: add the pre-push hook and CI from `templates/`; write a `feature_readme.md` for each feature; add the e2e smoke set; protect trunk on the remote; set the mode in `.agents/mode.json`; delete whatever the poc disproved. Once it merges, pull trunk: the guard reads the mode from the local copy of origin's trunk, which only a fetch moves. From the next change on, the PR gate applies.
 
 ## Default stack
 

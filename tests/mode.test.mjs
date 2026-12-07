@@ -178,3 +178,21 @@ test("a typed mode is a full name or its start, empty is the default, anything e
   assert.equal(parseChoice("st", modes, "poc"), "startup");
   assert.equal(parseChoice("x", modes, "startup"), null);
 });
+
+test("a git that does not answer makes the committed mode unreadable, which is startup, not the machine's poc", (t) => {
+  const dir = scratch(t);
+  const home = join(dir, "home");
+  const repo = join(dir, "repo");
+  const git = gitRepo(repo);
+  commitMode(repo, git, "enterprise");
+  write(machineModeFile(home), modeJson("poc"));
+  const path = process.env.PATH;
+  process.env.PATH = "";
+  try {
+    const found = readCommittedMode(repo, "main");
+    assert.match(found.invalid, /unreadable/);
+    assert.equal(resolveMode({ projectDir: repo, home, readProject: () => found }).mode, "startup");
+  } finally {
+    process.env.PATH = path;
+  }
+});

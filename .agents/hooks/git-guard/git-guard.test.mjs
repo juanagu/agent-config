@@ -360,6 +360,8 @@ describe("a repo in poc mode (AGENTS.md, Modes)", () => {
       "git push origin :main",
       "git push origin :refs/heads/main",
       "git push origin +:main",
+      "git push origin +refs/heads/*:refs/heads/*",
+      "git push origin :refs/heads/*",
       "git commit --no-verify -m x",
     ]) blocked(command, poc);
   });
@@ -373,6 +375,7 @@ describe("a repo in poc mode (AGENTS.md, Modes)", () => {
     }
   });
   it("is the repo's own: another repo stays guarded", () => blocked("git commit -m x", plainRepo));
+  it("allows a glob that cannot reach trunk", () => allowed("git push origin 'refs/heads/feat/*:refs/heads/feat/*'", poc));
 });
 
 describe("where the mode is read from", () => {

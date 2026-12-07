@@ -1015,7 +1015,7 @@ test("--project --mode writes the project's mode and copies the resolver the gua
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" });
   assert.ok(existsSync(join(dir, ".agents", "hooks", "mode.mjs")));
   assert.match(result.stdout, /Set the project's mode to poc/);
-  assert.match(result.stdout, /Commit \.agents[\\/]mode\.json to trunk/);
+  assert.match(result.stdout, /Commit .*mode\.json to trunk/);
 
   assert.equal(project(clone, dir, "--tool", "claude").status, 0, "a run without --mode");
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" }, "keeps the mode");
@@ -1023,7 +1023,7 @@ test("--project --mode writes the project's mode and copies the resolver the gua
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "enterprise" }, "--mode changes it");
 });
 
-test("--project into a folder inside a repository warns that only the root's mode file is read", (t) => {
+test("--project into a folder inside a repository writes the mode at the repository's root, where it is read", (t) => {
   const clone = makeFixtureClone(t);
   const repo = freshDir(t);
   mkdirSync(join(repo, ".git"));
@@ -1031,8 +1031,21 @@ test("--project into a folder inside a repository warns that only the root's mod
   mkdirSync(sub, { recursive: true });
   const result = project(clone, sub, "--tool", "claude", "--mode", "poc");
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /is inside the repository at .*, and the mode is read from .*mode\.json only/);
-  assert.doesNotMatch(project(clone, repo, "--tool", "claude", "--mode", "poc").stderr, /inside the repository/);
+  assert.match(result.stdout, /is inside the repository at .*: its mode lives at the root/);
+  assert.deepEqual(readJson(modeFileIn(repo)), { mode: "poc" });
+  assert.ok(!existsSync(modeFileIn(sub)));
+});
+
+test("a mode file that names no mode is reported, and --mode replaces it", (t) => {
+  const clone = makeFixtureClone(t);
+  const dir = freshDir(t);
+  mkdirSync(join(dir, ".agents"));
+  writeFileSync(modeFileIn(dir), '{"mode":"POC"}');
+  const result = project(clone, dir, "--tool", "claude");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /holds "POC", not a mode, so startup applies until it is fixed/);
+  assert.equal(project(clone, dir, "--tool", "claude", "--mode", "poc").status, 0);
+  assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" });
 });
 
 test("without --mode or a terminal nothing is written, and the run says startup applies", (t) => {

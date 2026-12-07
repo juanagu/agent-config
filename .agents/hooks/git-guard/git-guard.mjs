@@ -152,14 +152,22 @@ function isHead(ref) {
   return ref === "HEAD" || ref === "@" || /^(HEAD|@)[~^]/.test(ref);
 }
 
+// True when a refspec's destination is trunk, a glob included (`refs/heads/*:refs/heads/*`).
+function landsOn(ref, trunk) {
+  const dst = destinationOf(ref);
+  if (!dst.includes("*")) return dst === trunk;
+  const glob = new RegExp(`^${dst.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+  return glob.test(trunk) || glob.test(`refs/heads/${trunk}`);
+}
+
 // `:main` pushes nothing to main, which deletes it.
-const deletesBy = (ref, trunk) => ref.replace(/^\+/, "").startsWith(":") && destinationOf(ref) === trunk;
+const deletesBy = (ref, trunk) => ref.replace(/^\+/, "").startsWith(":") && landsOn(ref, trunk);
 
 // `trunkOpen`: the repo is a poc, so a plain push may land on trunk. Deleting it, or rewriting it
 // (a force, a `+` refspec, --mirror, --prune), may not, in any mode.
 function pushReason(rest, onTrunk, trunk, upstream, trunkOpen) {
   const refs = positionals(rest);
-  const named = refs.some((a) => destinationOf(a) === trunk || (isHead(a) && onTrunk));
+  const named = refs.some((a) => landsOn(a, trunk) || (isHead(a) && onTrunk));
   const deleting = `Deleting the remote ${trunk} isn't allowed.`;
   if (rest.includes("--delete") || rest.includes("-d")) return named ? deleting : null;
   if (refs.some((a) => deletesBy(a, trunk))) return deleting;

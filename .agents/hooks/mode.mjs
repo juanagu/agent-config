@@ -1,8 +1,9 @@
 // The project's mode (AGENTS.md, Modes): poc, startup or enterprise. A project declares it in
 // .agents/mode.json, a machine in ~/.config/agent-config/mode.json; with neither, or with a value
 // that is not a mode, it is startup, so a missing or broken file never relaxes a rule. In a git
-// repository only the copy committed on trunk counts: the guard's trunk rules are relaxed by a
-// change that went through the same gate, never by a file written in the working tree.
+// repository only the copy committed on trunk counts, so a file written in a working tree, or
+// committed on a branch, relaxes nothing by accident. Like the rest of the guard, this stops
+// mistakes, not an agent set on getting around it (it could move a ref, or edit the machine file).
 // Shared by the git guard, the session-start mode nudge and the installer.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -43,27 +44,46 @@ export function readModeFile(file) {
   }
 }
 
+// git's exit status, or null when it timed out or could not start, with its output.
 function git(dir, args) {
   const result = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: GIT_TIMEOUT_MS });
-  return result.status === 0 ? result.stdout : null;
+  return { status: result.error ? null : result.status, out: result.stdout ?? "" };
 }
 
-const isCommit = (dir, ref) => git(dir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]) !== null;
+const UNREADABLE = { invalid: "unreadable (git did not answer)" };
 
-// The branch origin/HEAD names, else main or master, whichever exists.
-export function trunkOf(dir) {
+// true or false, or null when git did not answer.
+function isCommit(dir, ref) {
+  const { status } = git(dir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  return status === null ? null : status === 0;
+}
+
+// The branch origin/HEAD names; else the current branch when it is main or master; else whichever
+// of the two exists. The guard decides trunk the same way.
+export function trunkOf(dir, branch = null) {
   const head = git(dir, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-  if (head) return head.trim().replace(/^origin\//, "");
-  return DEFAULT_TRUNKS.find((trunk) => isCommit(dir, trunk)) ?? DEFAULT_TRUNKS[0];
+  if (head.status === 0 && head.out.trim()) return head.out.trim().replace(/^origin\//, "");
+  return DEFAULT_TRUNKS.find((trunk) => trunk === branch || isCommit(dir, trunk)) ?? DEFAULT_TRUNKS[0];
 }
 
-// The mode file as committed on trunk: origin's copy when the repo has one (only a guarded push
-// moves it), else the local trunk's. null when trunk has no such file, or no commit yet.
-export function readCommittedMode(repoDir, trunk = trunkOf(repoDir)) {
+export function currentBranch(dir) {
+  const { status, out } = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  return status === 0 ? out.trim() : null;
+}
+
+// The mode file as committed on trunk: origin's copy when the repo has one, else the local
+// trunk's. null when trunk has no such file, or no commit yet. A git that does not answer reads
+// as an unreadable file, which means startup, never the machine's default.
+export function readCommittedMode(repoDir, trunk = trunkOf(repoDir, currentBranch(repoDir))) {
   for (const ref of [`origin/${trunk}`, trunk]) {
-    if (!isCommit(repoDir, ref)) continue;
-    const text = git(repoDir, ["show", `${ref}:${GIT_PATH}`]);
-    return text === null ? null : parseModeText(text);
+    const exists = isCommit(repoDir, ref);
+    if (exists === null) return UNREADABLE;
+    if (!exists) continue;
+    const listed = git(repoDir, ["ls-tree", "--name-only", ref, "--", GIT_PATH]);
+    if (listed.status !== 0) return UNREADABLE;
+    if (!listed.out.trim()) return null;
+    const shown = git(repoDir, ["show", `${ref}:${GIT_PATH}`]);
+    return shown.status === 0 ? parseModeText(shown.out) : UNREADABLE;
   }
   return null;
 }
