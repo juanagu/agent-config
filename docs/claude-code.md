@@ -75,7 +75,7 @@ Lower it in a session of quick chores, and move the key to the new ID when the m
 - `/agents` lists `architect-engineer`, `designer`, `code-reviewer` and the rest.
 - `~/.claude/settings.json` has `"attribution": {"commit": "", "pr": "", "sessionUrl": false}` (unless you set your own `attribution` or `includeCoAuthoredBy`, which the installer keeps), and `git config --global user.email` prints an address GitHub knows.
 - `/hooks` shows `git-guard` under `PreToolUse` and, after a global install, `audit-nudge`, `disk-nudge` and `mode-nudge` under `SessionStart`.
-- In a project whose `.agents/mode.json` says `poc`, `node ~/Projects/agent-config/.agents/hooks/mode-nudge/mode-nudge.mjs` prints the mode line; in one with no file, nothing.
+- In a project whose `.agents/mode.json` on trunk says `poc`, `node ~/Projects/agent-config/.agents/hooks/mode-nudge/mode-nudge.mjs` prints the mode line; in one with no file, nothing.
 - `AGENT_CONFIG_AUDIT_STAMP=/nonexistent node ~/Projects/agent-config/.agents/hooks/audit-nudge/audit-nudge.mjs` prints the nudge; after a `dependency-audit` run it prints nothing for a week. `AGENT_CONFIG_DISK_MIN_GB=100000 node ~/Projects/agent-config/.agents/hooks/disk-nudge/disk-nudge.mjs` prints the disk nudge.
 - In a scratch repo on `main`, ask Claude to run `git commit --allow-empty -m test`: it is blocked with the reason and the worktree recipe.
 
