@@ -78,8 +78,9 @@ export function trunkOf(dir, branch = null) {
 }
 
 export function currentBranch(dir) {
-  const { status, out } = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  return status === 0 ? out.trim() : null;
+  // The full name: with a tag called main, `rev-parse --abbrev-ref HEAD` prints heads/main.
+  const { status, out } = git(dir, ["symbolic-ref", "HEAD"]);
+  return status === 0 ? out.trim().replace(/^refs\/heads\//, "") : null;
 }
 
 export const hasOrigin = (dir, trunk) => isCommit(dir, `refs/remotes/origin/${trunk}`) === true;

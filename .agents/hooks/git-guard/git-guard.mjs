@@ -100,7 +100,8 @@ function trunkOf(dir, branch) {
 // The branch `branch` tracks, without its remote (`origin/main` → `main`), or null.
 function upstreamOf(dir, branch) {
   try {
-    return git(dir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", `${branch}@{upstream}`]).replace(/^[^/]+\//, "");
+    // The full name: with a ref called origin/main, `--abbrev-ref` prints remotes/origin/main.
+    return git(dir, ["rev-parse", "--symbolic-full-name", `${branch}@{upstream}`]).replace(/^refs\/(heads|remotes\/[^/]+)\//, "");
   } catch {
     return null;
   }
@@ -284,6 +285,16 @@ function asSwitch(parsed) {
   return parsed.sub === "stash" && action === "branch" ? { ...parsed, sub: "switch", rest: ["-c", name] } : parsed;
 }
 
+// The branch HEAD is on, or HEAD when detached. The full name: with a tag called main,
+// `rev-parse --abbrev-ref HEAD` prints heads/main.
+function headBranch(dir) {
+  try {
+    return git(dir, ["symbolic-ref", "HEAD"]).replace(/^refs\/heads\//, "");
+  } catch {
+    return "HEAD";
+  }
+}
+
 // Where the segment runs: the checkout's top level, and its branch as of this point in the command
 // (a switch earlier in the same command moved HEAD, so from then on only the recorded branch is known).
 function locate(dir, state) {
@@ -291,7 +302,7 @@ function locate(dir, state) {
     const toplevel = git(dir, ["rev-parse", "--show-toplevel"]);
     const key = normalize(toplevel);
     const switched = state.branches.has(key);
-    const branch = switched ? state.branches.get(key) : git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    const branch = switched ? state.branches.get(key) : headBranch(dir);
     return { toplevel, key, branch };
   } catch {
     return null;
