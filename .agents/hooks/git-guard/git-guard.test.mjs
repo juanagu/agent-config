@@ -313,6 +313,23 @@ describe("a ref named like origin's trunk", () => {
     sh(tagged, ["tag", "main"]);
     blocked("git commit -m x", tagged);
   });
+  it("keeps main guarded on main when a tag is called main", () => {
+    const repo = makeRepo(home, "tag-on-main");
+    sh(repo, ["tag", "main"]);
+    blocked("git commit -m x", repo);
+  });
+  it("blocks a bare push from a branch tracking origin's trunk when a ref is called origin/main", () => {
+    const upstream = makeRepo(home, "shadow-upstream");
+    const clone = path.join(home, "shadow-tracking");
+    sh(home, ["clone", "-q", upstream, clone]);
+    sh(clone, ["switch", "-q", "-c", "feat/y"]);
+    sh(clone, ["branch", "--set-upstream-to=refs/remotes/origin/main"]);
+    sh(clone, ["tag", "origin/main"]);
+    blocked("git push", clone);
+    sh(clone, ["tag", "-d", "origin/main"]);
+    sh(clone, ["branch", "origin/main"]);
+    blocked("git push", clone);
+  });
 });
 
 describe("a branch whose upstream is trunk", () => {
