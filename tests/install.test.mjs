@@ -1089,6 +1089,16 @@ test("without --mode or a terminal nothing is written, and the run says startup 
   assert.match(global_.stdout, /No file sets this machine's default mode, so startup applies/);
 });
 
+test("a project run without an answer names the mode that applies: the machine's enterprise, not startup", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(join(home, ".config", "agent-config", "mode.json"), { mode: "enterprise" });
+  const result = install(clone, ["--project", freshDir(t), "--yes"], { ...process.env, AGENT_CONFIG_MODE_HOME: home });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /No file sets the project's mode, so enterprise applies/);
+});
+
 test("--global --mode writes the machine's default, and an unknown mode fails before anything is touched", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);

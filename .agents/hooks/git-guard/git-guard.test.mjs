@@ -98,6 +98,11 @@ describe("trunk protection (any repo)", () => {
     blocked("git push origin refs/heads/main", plainRepo);
     blocked("git push origin HEAD:main", plainRepo);
   });
+  it("lets HEAD~1 go to a feature branch from trunk", () => {
+    allowed("git push origin HEAD~1:refs/heads/feat/x", plainRepo);
+    allowed("git push origin +HEAD~1:feat/x", plainRepo);
+    blocked("git push origin HEAD~1:main", plainRepo);
+  });
   it("blocks deleting the remote trunk", () => blocked("git push origin --delete main", plainRepo));
   it("blocks --all and --mirror", () => {
     blocked("git push --all origin", plainRepo);

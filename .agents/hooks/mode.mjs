@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export const MODES = ["poc", "startup", "enterprise"];
 // poc is chosen per project only: as a machine default it would open trunk in every repo that
@@ -74,7 +74,7 @@ function isCommit(dir, ref) {
 export function trunkOf(dir, branch = null) {
   const head = git(dir, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
   if (head.status === 0 && head.out.trim()) return head.out.trim().replace(/^origin\//, "");
-  return DEFAULT_TRUNKS.find((trunk) => trunk === branch || isCommit(dir, trunk)) ?? DEFAULT_TRUNKS[0];
+  return DEFAULT_TRUNKS.find((trunk) => trunk === branch || isCommit(dir, `refs/heads/${trunk}`)) ?? DEFAULT_TRUNKS[0];
 }
 
 export function currentBranch(dir) {
@@ -82,12 +82,13 @@ export function currentBranch(dir) {
   return status === 0 ? out.trim() : null;
 }
 
-export const hasOrigin = (dir, trunk) => isCommit(dir, `origin/${trunk}`) === true;
+export const hasOrigin = (dir, trunk) => isCommit(dir, `refs/remotes/origin/${trunk}`) === true;
 
 // The mode file as committed on trunk: origin's copy when the repo has one, else the local
-// trunk's. null when trunk has no such file, or no commit yet; unreadable when git fails.
+// trunk's. null when trunk has no such file, or no commit yet; unreadable when git fails. Full ref
+// names, so a tag or branch called `origin/main` cannot stand in for origin's trunk.
 export function readCommittedMode(repoDir, trunk = trunkOf(repoDir, currentBranch(repoDir))) {
-  for (const ref of [`origin/${trunk}`, trunk]) {
+  for (const ref of [`refs/remotes/origin/${trunk}`, `refs/heads/${trunk}`]) {
     const exists = isCommit(repoDir, ref);
     if (exists === null) return UNREADABLE;
     if (!exists) continue;
@@ -95,10 +96,13 @@ export function readCommittedMode(repoDir, trunk = trunkOf(repoDir, currentBranc
     if (listed.status !== 0) return UNREADABLE;
     if (!listed.out.trim()) return null;
     const shown = git(repoDir, ["show", `${ref}:${GIT_PATH}`]);
-    return shown.status === 0 ? { ...parseModeText(shown.out), source: `${ref}:${GIT_PATH}` } : UNREADABLE;
+    return shown.status === 0 ? { ...parseModeText(shown.out), source: `${ref.replace(/^refs\/(heads|remotes)\//, "")}:${GIT_PATH}` } : UNREADABLE;
   }
   return null;
 }
+
+// Windows paths ignore case, and a payload's drive letter may not match homedir()'s.
+const samePath = (a, b) => (process.platform === "win32" ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
 
 export const isGitRepo = (dir) => existsSync(join(dir, ".git"));
 
@@ -120,10 +124,12 @@ export function resolveMode({ projectDir = null, home, readProject = readModeFil
 }
 
 // The project a folder belongs to: the root of its git repository (where the guard reads the
-// mode too); outside one, the nearest folder above holding .agents/mode.json; else null.
-export function findProjectDir(start) {
+// mode too); outside one, the nearest folder above holding .agents/mode.json; else null. The walk
+// stops below the home directory, which some keep in git for their dotfiles and is no project.
+export function findProjectDir(start, home = homedir()) {
   let withFile = null;
-  for (let dir = start; ; dir = dirname(dir)) {
+  for (let dir = resolve(start); ; dir = dirname(dir)) {
+    if (samePath(dir, home)) return withFile;
     if (isGitRepo(dir)) return dir;
     withFile ??= existsSync(projectModeFile(dir)) ? dir : null;
     if (dirname(dir) === dir) return withFile;

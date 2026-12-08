@@ -29,6 +29,7 @@ export function setMachineMode(home, flags) {
     choices: MACHINE_MODES,
     read: readMachineMode,
     fallback: DEFAULT_MODE,
+    applies: DEFAULT_MODE,
     label: "this machine's default mode",
   });
 }
@@ -41,11 +42,14 @@ export async function setProjectMode(projectDir, home, flags) {
   const inRepo = Boolean(root && isGitRepo(root));
   if (inRepo && resolve(root) !== resolve(projectDir)) console.log(`${projectDir} is inside the repository at ${root}: its mode lives at the root.`);
   const file = projectModeFile(inRepo ? root : projectDir);
+  // What the resolver applies without a valid project file: the machine's default, else startup.
+  const machine = readMachineMode(machineModeFile(home))?.mode ?? DEFAULT_MODE;
   const mode = await setMode(file, flags, {
     question: `Mode for this project (${PROJECT_SUMMARY})?`,
     choices: MODES,
     read: readModeFile,
-    fallback: readMachineMode(machineModeFile(home))?.mode ?? DEFAULT_MODE,
+    fallback: machine,
+    applies: machine,
     label: "the project's mode",
   });
   if (inRepo) remindToLand(root, file);
@@ -65,12 +69,12 @@ function remindToLand(root, file) {
 }
 
 // Returns the mode written, or null when the file was left as it was.
-async function setMode(file, flags, { question, choices, read, fallback, label }) {
+async function setMode(file, flags, { question, choices, read, fallback, applies, label }) {
   const current = read(file);
-  if (current?.invalid) console.log(`${file} holds ${current.invalid}, not a mode it can set, so ${DEFAULT_MODE} applies until it is fixed.`);
+  if (current?.invalid) console.log(`${file} holds ${current.invalid}, not a mode it can set, so ${applies} applies until it is fixed.`);
   const mode = flags.mode ?? (await ask(current, flags, question, choices, fallback));
   if (!mode) {
-    if (!current) console.log(`No file sets ${label}, so ${DEFAULT_MODE} applies; --mode <${choices.join("|")}> sets it.`);
+    if (!current) console.log(`No file sets ${label}, so ${applies} applies; --mode <${choices.join("|")}> sets it.`);
     return null;
   }
   if (current?.mode === mode) return null;

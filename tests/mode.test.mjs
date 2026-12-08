@@ -108,6 +108,29 @@ test("the project is its repository's root, where the guard reads the mode; outs
   assert.equal(findProjectDir(join(dir, "nowhere")), null);
 });
 
+test("the walk stops below the home directory, which some keep in git for their dotfiles", (t) => {
+  const home = join(scratch(t), "home");
+  gitRepo(home);
+  mkdirSync(join(home, "new-idea"));
+  assert.equal(findProjectDir(join(home, "new-idea"), home), null);
+  assert.equal(findProjectDir(join(home, "new-idea"), `${home}/`), null, "a trailing slash on home");
+  write(projectModeFile(join(home, "new-idea")), modeJson("poc"));
+  assert.equal(findProjectDir(join(home, "new-idea"), home), join(home, "new-idea"));
+});
+
+test("a tag or branch named origin/main cannot stand in for origin's trunk", (t) => {
+  const repo = join(scratch(t), "repo");
+  const git = gitRepo(repo);
+  git("switch", "-q", "-c", "feat/x");
+  commitMode(repo, git, "poc");
+  git("switch", "-q", "main");
+  git("tag", "origin/main", "feat/x");
+  assert.equal(readCommittedMode(repo), null, "a tag");
+  git("tag", "-d", "origin/main");
+  git("branch", "origin/main", "feat/x");
+  assert.equal(readCommittedMode(repo), null, "a local branch");
+});
+
 test("in a repository only trunk's committed copy counts, origin's before the local one", (t) => {
   const dir = scratch(t);
   const repo = join(dir, "repo");

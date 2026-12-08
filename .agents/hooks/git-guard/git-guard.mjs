@@ -171,7 +171,8 @@ const deletesBy = (ref, trunk) => ref.replace(/^\+/, "").startsWith(":") && land
 // reaches trunk, since it reads git.
 function pushReason(rest, onTrunk, trunk, upstream, isTrunkOpen) {
   const refs = positionals(rest);
-  const named = refs.some((a) => landsOn(a, trunk) || (isHead(a) && onTrunk));
+  // `HEAD~1:feat/x` lands on feat/x; only a refspec without a destination lands where HEAD is.
+  const named = refs.some((a) => landsOn(a, trunk) || (!a.includes(":") && isHead(a.replace(/^\+/, "")) && onTrunk));
   const deleting = `Deleting the remote ${trunk} isn't allowed.`;
   if (rest.includes("--delete") || rest.includes("-d")) return named ? deleting : null;
   if (refs.some((a) => deletesBy(a, trunk))) return deleting;
