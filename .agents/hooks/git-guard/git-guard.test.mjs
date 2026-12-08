@@ -98,6 +98,11 @@ describe("trunk protection (any repo)", () => {
     blocked("git push origin refs/heads/main", plainRepo);
     blocked("git push origin HEAD:main", plainRepo);
   });
+  it("lets HEAD~1 go to a feature branch from trunk", () => {
+    allowed("git push origin HEAD~1:refs/heads/feat/x", plainRepo);
+    allowed("git push origin +HEAD~1:feat/x", plainRepo);
+    blocked("git push origin HEAD~1:main", plainRepo);
+  });
   it("blocks deleting the remote trunk", () => blocked("git push origin --delete main", plainRepo));
   it("blocks --all and --mirror", () => {
     blocked("git push --all origin", plainRepo);
@@ -288,6 +293,25 @@ describe("branch switching in a protected checkout", () => {
   it("recognises git.exe and gh.exe", () => {
     blocked("gh.exe pr checkout 99", protectedRepo, "PowerShell");
     blocked("git.exe commit -m x", plainRepo, "PowerShell");
+  });
+});
+
+describe("a ref named like origin's trunk", () => {
+  it("keeps main guarded when a branch or tag is called origin/main", () => {
+    const upstream = makeRepo(home, "shadow-origin");
+    const clone = path.join(home, "shadow-clone");
+    sh(home, ["clone", "-q", upstream, clone]);
+    sh(clone, ["branch", "origin/main"]);
+    blocked("git commit -m x", clone);
+    blocked("git push origin main", clone);
+    sh(clone, ["branch", "-D", "origin/main"]);
+    sh(clone, ["tag", "origin/main"]);
+    blocked("git commit -m x", clone);
+  });
+  it("does not take a tag called main for trunk", () => {
+    const tagged = makeRepo(home, "tag-main", "master");
+    sh(tagged, ["tag", "main"]);
+    blocked("git commit -m x", tagged);
   });
 });
 
