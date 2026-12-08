@@ -50,8 +50,8 @@ function readPayload() {
 // In a git repo the guard reads trunk's copy, so the nudge does too and reports a working-tree
 // file that differs. Outside one, the file as it is.
 export function describe(start, env) {
-  const projectDir = modes.findProjectDir(start);
   const home = modes.modeHome(env);
+  const projectDir = modes.findProjectDir(start, home);
   if (!projectDir || !modes.isGitRepo(projectDir)) return nudgeText(modes.resolveMode({ projectDir, home }));
   const committed = modes.readCommittedMode(projectDir);
   const effective = modes.resolveMode({ projectDir, home, readProject: () => committed });

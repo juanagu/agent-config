@@ -90,9 +90,10 @@ function isRef(dir, name) {
 
 function trunkOf(dir, branch) {
   try {
-    return git(dir, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).replace(/^origin\//, "");
+    // The full name: with a branch or tag called origin/main, `--short` prints remotes/origin/main.
+    return git(dir, ["symbolic-ref", "refs/remotes/origin/HEAD"]).replace(/^refs\/remotes\/origin\//, "");
   } catch {
-    return DEFAULT_TRUNKS.find((t) => t === branch || isRef(dir, t)) ?? DEFAULT_TRUNKS[0];
+    return DEFAULT_TRUNKS.find((t) => t === branch || isRef(dir, `refs/heads/${t}`)) ?? DEFAULT_TRUNKS[0];
   }
 }
 

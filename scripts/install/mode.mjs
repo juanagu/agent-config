@@ -38,7 +38,7 @@ export function setMachineMode(home, flags) {
 // with Enter. The guard reads the file at the repository's root as committed on trunk, so a
 // target inside a repository gets the file at its root.
 export async function setProjectMode(projectDir, home, flags) {
-  const root = findProjectDir(projectDir);
+  const root = findProjectDir(projectDir, home);
   const inRepo = Boolean(root && isGitRepo(root));
   if (inRepo && resolve(root) !== resolve(projectDir)) console.log(`${projectDir} is inside the repository at ${root}: its mode lives at the root.`);
   const file = projectModeFile(inRepo ? root : projectDir);

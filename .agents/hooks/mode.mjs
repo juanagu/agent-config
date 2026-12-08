@@ -72,8 +72,8 @@ function isCommit(dir, ref) {
 // The branch origin/HEAD names; else the current branch when it is main or master; else whichever
 // of the two exists. The guard decides trunk the same way.
 export function trunkOf(dir, branch = null) {
-  const head = git(dir, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-  if (head.status === 0 && head.out.trim()) return head.out.trim().replace(/^origin\//, "");
+  const head = git(dir, ["symbolic-ref", "refs/remotes/origin/HEAD"]);
+  if (head.status === 0 && head.out.trim()) return head.out.trim().replace(/^refs\/remotes\/origin\//, "");
   return DEFAULT_TRUNKS.find((trunk) => trunk === branch || isCommit(dir, `refs/heads/${trunk}`)) ?? DEFAULT_TRUNKS[0];
 }
 

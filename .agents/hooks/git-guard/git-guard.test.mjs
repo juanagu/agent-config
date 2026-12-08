@@ -296,6 +296,25 @@ describe("branch switching in a protected checkout", () => {
   });
 });
 
+describe("a ref named like origin's trunk", () => {
+  it("keeps main guarded when a branch or tag is called origin/main", () => {
+    const upstream = makeRepo(home, "shadow-origin");
+    const clone = path.join(home, "shadow-clone");
+    sh(home, ["clone", "-q", upstream, clone]);
+    sh(clone, ["branch", "origin/main"]);
+    blocked("git commit -m x", clone);
+    blocked("git push origin main", clone);
+    sh(clone, ["branch", "-D", "origin/main"]);
+    sh(clone, ["tag", "origin/main"]);
+    blocked("git commit -m x", clone);
+  });
+  it("does not take a tag called main for trunk", () => {
+    const tagged = makeRepo(home, "tag-main", "master");
+    sh(tagged, ["tag", "main"]);
+    blocked("git commit -m x", tagged);
+  });
+});
+
 describe("a branch whose upstream is trunk", () => {
   it("blocks a bare push, and allows one that names the branch", () => {
     const repo = makeRepo(home, "tracks-trunk");
