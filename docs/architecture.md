@@ -34,7 +34,7 @@ agent-config/
 ├── scripts/build.mjs         writes every file marked (generated)
 ├── scripts/install.mjs       copies into a project, or links into a tool's user folders
 ├── bin/bootstrap.mjs         `npx -y github:juanagu/agent-config`
-├── templates/                CI workflow and pre-push hook for a new repo
+├── templates/                CI workflow, pre-push hook and feature map generator for a new repo
 ├── docs/                     this page, per-tool guides, compatibility matrix, ADRs
 └── tests/                    everything above is checked; `npm test`
 ```

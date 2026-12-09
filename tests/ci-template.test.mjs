@@ -165,3 +165,7 @@ test("an endpoint that recovers is retried; one that stays down is a warning, no
   assert.equal(down.verdict, "unreachable");
   assert.match(down.stdout, /::warning::npm audit could not reach/);
 });
+
+test("checks runs the feature map's check where the repo has the script", () => {
+  assert.match(jobLines("checks").join("\n"), /- run: node scripts\/feature-map\.mjs --check\n\s+if: hashFiles\('scripts\/feature-map\.mjs'\) != ''/);
+});

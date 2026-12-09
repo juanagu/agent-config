@@ -1,0 +1,1 @@
+{ "name": "legacy-shop", "private": true, "main": "src/app.js", "dependencies": { "express": "^4.19.2", "mysql2": "^3.9.0", "stripe": "^14.0.0" } }

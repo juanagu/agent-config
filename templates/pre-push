@@ -59,6 +59,14 @@ if [ "$only_deletes" = 1 ]; then
   exit 0
 fi
 
+# The feature map (templates/feature-map.mjs) is generated from the feature readmes, which CI may
+# ignore, so it is checked before any skip below. It reads the last commit, as a push does, so a
+# run by hand fails until a regenerated map is committed. A repo without the script has no map.
+if [ -f scripts/feature-map.mjs ]; then
+  echo "pre-push: feature map"
+  node scripts/feature-map.mjs --check || { echo "pre-push: FAILED at the feature map" >&2; exit 1; }
+fi
+
 if [ "$run_all" = 0 ]; then
   if [ -z "$(printf '%s' "$changed" | tr -d '[:space:]')" ]; then
     echo "pre-push: nothing new to check"
