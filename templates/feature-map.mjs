@@ -44,11 +44,12 @@ function cleanLine(line) {
 const NOT_PROSE = /^\s*(#|<!--|\||(-{3,}|\*{3,}|_{3,}|=+)\s*$)/;
 const isProse = (line) => line.trim() !== "" && !NOT_PROSE.test(line) && cleanLine(line) !== "";
 
-// A readme split into its frontmatter and the rest; frontmatter only when a closing --- (or ...) is found.
-// An editor may save a BOM first or leave spaces after a fence.
+// A readme split into its frontmatter and the rest. Frontmatter opens with --- and a `key:` line and closes
+// with --- or ...; a --- followed by prose is a rule. An editor may save a BOM first or spaces after a fence.
 function splitFrontmatter(markdown) {
   const lines = markdown.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
-  const end = lines[0].trimEnd() === "---" ? lines.findIndex((line, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(line)) : -1;
+  const opens = lines[0].trimEnd() === "---" && /^[\w-]+:/.test(lines.find((line, i) => i > 0 && line.trim() !== "") ?? "");
+  const end = opens ? lines.findIndex((line, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(line)) : -1;
   return end > 0 ? { frontmatter: lines.slice(1, end), body: lines.slice(end + 1) } : { frontmatter: [], body: lines };
 }
 
@@ -90,7 +91,7 @@ export function purposeOf(markdown) {
 // One listed path as the repo's files name it: no quotes or trailing comment, forward slashes, no leading
 // ./ or /, no trailing /. A path that climbs out of the repo stays as written, so it is reported missing.
 function cleanPath(item) {
-  const quoted = item.trim().match(/^(["'])(.*)\1$/);
+  const quoted = item.trim().match(/^(["'])(.*?)\1\s*(#.*)?$/);
   const raw = quoted ? quoted[2] : item.replace(/\s+#.*$/, "");
   const path = posix.normalize(raw.trim().replace(/\\/g, "/").replace(/^\/+/, "")).replace(/\/+$/, "");
   return path === "." ? "" : path;
@@ -102,26 +103,27 @@ function cleanPath(item) {
 //   code:
 //     - src/controllers/SitesController.cs
 //   ---
-// YAML's other forms work too: `code: [a, b]`, `code: a`, and items written flush with the key.
+// Only that block form, items indented or flush with the key, each quoted or not, with a comment or not.
+// Any other value after `code:` (a [flow, list], a scalar, a | block) is reported as `unsupported`,
+// so a list the script can't read fails instead of mapping a feature to no code.
 export function declaredCode(markdown) {
   const paths = [];
   let inList = false;
+  let unsupported = false;
   for (const line of splitFrontmatter(markdown).frontmatter) {
     const key = line.match(/^code:\s*(.*?)\s*$/);
     if (key) {
-      const value = key[1].replace(/^#.*/, "");
-      inList = value === "";
-      const flow = value.match(/^\[(.*)\]$/);
-      if (flow) paths.push(...flow[1].split(","));
-      else if (value) paths.push(value);
+      inList = /^(#.*)?$/.test(key[1]);
+      unsupported ||= !inList;
     } else if (inList && /^\s*-\s+\S/.test(line)) paths.push(line.replace(/^\s*-\s+/, ""));
     else if (!/^\s*(#.*)?$/.test(line)) inList = false;
   }
-  return [...new Set(paths.map(cleanPath).filter(Boolean))];
+  return { paths: [...new Set(paths.map(cleanPath).filter(Boolean))], unsupported };
 }
 
 // files: repo-relative POSIX paths; read(path) returns a file's text. Returns the rows, sorted by path;
-// each row's `missing` holds the paths its readme lists that aren't among the files.
+// each row's `missing` holds the paths its readme lists that aren't among the files, and `unsupported`
+// says its code: isn't a list the script reads.
 export function collectFeatures(files, read) {
   const featureDirs = files.filter((file) => posix.basename(file) === README && file.includes("/")).map(posix.dirname).sort();
   const featureSet = new Set(featureDirs);
@@ -135,7 +137,7 @@ export function collectFeatures(files, read) {
   }
   return featureDirs.map((featureDir) => {
     const text = read(`${featureDir}/${README}`) ?? "";
-    const declared = declaredCode(text);
+    const { paths: declared, unsupported } = declaredCode(text);
     const exists = (path) => tracked.has(path) || allDirs.has(path);
     const related = declared.filter(exists);
     const root = projectRoot(featureDir, markerDirs);
@@ -149,7 +151,7 @@ export function collectFeatures(files, read) {
       if (first < 0) related.push(dir);
       else related.splice(first, related.length, dir, ...related.slice(first).filter((listed) => !isInside(listed, dir)));
     }
-    return { dir: featureDir, purpose: purposeOf(text), related, missing: declared.filter((path) => !exists(path)) };
+    return { dir: featureDir, purpose: purposeOf(text), related, missing: declared.filter((path) => !exists(path)), unsupported };
   });
 }
 
@@ -251,12 +253,12 @@ export function main(argv, cwd = process.cwd()) {
     rmSync(outFile);
     return { status: 0, message: `feature-map: no ${README} is left; deleted ${outPath}` };
   }
-  const broken = features.filter((feature) => feature.missing.length);
-  if (broken.length) {
-    const where = check ? "that the last commit doesn't have" : "that isn't tracked, or was deleted";
-    const lines = broken.map((f) => `feature-map: ${f.dir}/${README} lists code ${where}: ${f.missing.join(", ")}; fix its code: list`);
-    return { status: 1, message: lines.join("\n") };
-  }
+  const where = check ? "that the last commit doesn't have" : "that isn't tracked, or was deleted";
+  const problems = features.flatMap((f) => [
+    ...(f.unsupported ? [`feature-map: ${f.dir}/${README}: write code: as a list, one "- <path>" per line`] : []),
+    ...(f.missing.length ? [`feature-map: ${f.dir}/${README} lists code ${where}: ${f.missing.join(", ")}; fix its code: list`] : []),
+  ]);
+  if (problems.length) return { status: 1, message: problems.join("\n") };
   const map = renderMap(features, outPath);
   if (check) {
     if (existing === map) return { status: 0, message: "" };

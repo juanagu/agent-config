@@ -44,7 +44,7 @@ Run it from the main session: step 4 is where the user answers, and steps 3 and 
    Controller → SiteService → the sites table (MySQL); a new site publishes SiteCreated to Service Bus.
    ```
 
-   The frontmatter is there only when the readme lists code, with paths from the repo's top level. The first line of prose is the map's description, so it stands alone. An existing readme is kept as it is, except that one whose first prose line can't stand alone gets one added.
+   The frontmatter is there only when the readme lists code: a block list, one `- <path>` per line, each from the repo's top level (the script reads no other YAML form). The first line of prose is the map's description, so it stands alone. An existing readme is kept as it is, except that one whose first prose line can't stand alone gets one added.
 
 6. **Generate the map.** Where `scripts/feature-map.mjs` is missing, copy it from `templates/feature-map.mjs` in the agent-config repo, and add its check to `.githooks/pre-push` above the `if [ "$run_all" = 0 ]; then` line, merging the block from `templates/pre-push` by hand (never copy the file over: it would drop the repo's own settings), and, where its CI came from `templates/ci.yml`, the template's feature-map step to its `checks` job. A repo with no pre-push hook gets the script and the map, and the PR says the hook is missing (`AGENTS.md`, Workflow; its adoption is an issue, not this PR). Then `git add` the readmes and run `node scripts/feature-map.mjs`. A readme listing code that isn't tracked fails the run with the path: fix the list. Commit, and `node scripts/feature-map.mjs --check` passes.
 

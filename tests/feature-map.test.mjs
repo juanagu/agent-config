@@ -97,19 +97,21 @@ test("names match across conventions, and a folder inside another feature is not
 
 test("a readme lists its code in its frontmatter", () => {
   const readme = "---\nowner: team\ncode:\n  - src/controllers/SitesController.cs\n\n  # the service\n  - \"./src/services/\"\ntags:\n  - not-code\n---\n# Sites\nManages sites.\n";
-  assert.deepEqual(declaredCode(readme), ["src/controllers/SitesController.cs", "src/services"]);
+  assert.deepEqual(declaredCode(readme).paths, ["src/controllers/SitesController.cs", "src/services"]);
   assert.equal(purposeOf(readme), "Manages sites.");
-  assert.deepEqual(declaredCode("# Sites\ncode:\n  - src/a.cs\n"), [], "outside frontmatter it is prose");
-  assert.deepEqual(declaredCode("---\ncode:\n  - src/a.cs\n"), [], "no closing ---, so no frontmatter");
+  assert.deepEqual(declaredCode("# Sites\ncode:\n  - src/a.cs\n").paths, [], "outside frontmatter it is prose");
+  assert.deepEqual(declaredCode("---\ncode:\n  - src/a.cs\n").paths, [], "no closing ---, so no frontmatter");
+  assert.equal(purposeOf("---\nOrders intro.\n\n---\nDetails.\n"), "Orders intro.", "a --- before prose is a rule, not frontmatter");
 });
 
-test("a code: list reads in every YAML form an editor or a person writes", () => {
-  assert.deepEqual(declaredCode("\uFEFF--- \ncode:\n- src/a.cs\n...\nX\n"), ["src/a.cs"], "a BOM, a trailing space, flush items, ... closing");
+test("a code: list is a block list, quoted or not, with comments or not; any other form is unsupported", () => {
+  assert.deepEqual(declaredCode("\uFEFF--- \ncode: # the files\n- src/a.cs\n...\nX\n"), { paths: ["src/a.cs"], unsupported: false }, "a BOM, a trailing space, flush items, ... closing");
   assert.equal(purposeOf("\uFEFF---\ncode:\n  - src/a.cs\n---\nManages sites.\n"), "Manages sites.");
-  assert.deepEqual(declaredCode("---\ncode: [src/a.cs, \"src/b c.cs\"]\n---\n"), ["src/a.cs", "src/b c.cs"]);
-  assert.deepEqual(declaredCode("---\ncode: src/a.cs # the controller\n---\n"), ["src/a.cs"]);
-  const items = "---\ncode:\n  - src/a.cs # ctrl\n  - \"src/#x.cs\"\n  - src\\Controllers\\S.cs\n  - /src/b/\n  - ./src/c/../d.cs\n  - ../out.cs\n---\n";
-  assert.deepEqual(declaredCode(items), ["src/a.cs", "src/#x.cs", "src/Controllers/S.cs", "src/b", "src/d.cs", "../out.cs"]);
+  const items = "---\ncode:\n  - src/a.cs # ctrl\n  - \"src/#x.cs\"\n  - 'src/q.cs' # quoted\n  - src\\Controllers\\S.cs\n  - /src/b/\n  - ./src/c/../d.cs\n  - ../out.cs\n---\n";
+  assert.deepEqual(declaredCode(items).paths, ["src/a.cs", "src/#x.cs", "src/q.cs", "src/Controllers/S.cs", "src/b", "src/d.cs", "../out.cs"]);
+  for (const value of ["[src/a.cs, src/b.cs] # x", "[", "|", "src/a.cs"]) {
+    assert.equal(declaredCode(`---\ncode: ${value}\n---\n`).unsupported, true, value);
+  }
 });
 
 test("a feature spread across type folders lists the code its readme names, then the folders of its name", () => {
@@ -216,6 +218,12 @@ test("code a readme lists must exist, in the working tree and in the last commit
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /docs\/feature-readmes\/sites\/feature_readme\.md lists code that isn't tracked, or was deleted: src\/models\/Site\.js; fix its code: list/);
     assert.equal(existsSync(join(dir, "docs/feature-map.md")), false, "a broken list writes no map");
+    write(dir, "docs/feature-readmes/sites/feature_readme.md", "---\ncode: [src/controllers/SitesController.js]\n---\nSites.\n");
+    git(dir, "add", "-A");
+    const flow = run(dir);
+    assert.equal(flow.status, 1);
+    assert.match(flow.stderr, /feature_readme\.md: write code: as a list, one "- <path>" per line/);
+    write(dir, "docs/feature-readmes/sites/feature_readme.md", "---\ncode:\n  - src/controllers/SitesController.js\n  - src/models/Site.js\n---\nSites.\n");
 
     write(dir, "src/models/Site.js");
     git(dir, "add", "-A");
