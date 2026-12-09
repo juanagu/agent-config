@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cleanGitEnv } from "./support/git-env.mjs";
-import { collectFeatures, purposeOf, renderMap } from "../templates/feature-map.mjs";
+import { collectFeatures, declaredCode, purposeOf, renderMap } from "../templates/feature-map.mjs";
 
 const SCRIPT = join(dirname(dirname(fileURLToPath(import.meta.url))), "templates", "feature-map.mjs");
 
@@ -95,6 +95,56 @@ test("names match across conventions, and a folder inside another feature is not
   assert.deepEqual(relatedOf(rows, "lib/features/account_deletion"), ["test/AccountDeletion"]);
 });
 
+test("a readme lists its code in its frontmatter", () => {
+  const readme = "---\nowner: team\ncode:\n  - src/controllers/SitesController.cs\n\n  # the service\n  - \"./src/services/\"\ntags:\n  - not-code\n---\n# Sites\nManages sites.\n";
+  assert.deepEqual(declaredCode(readme), ["src/controllers/SitesController.cs", "src/services"]);
+  assert.equal(purposeOf(readme), "Manages sites.");
+  assert.deepEqual(declaredCode("# Sites\ncode:\n  - src/a.cs\n"), [], "outside frontmatter it is prose");
+  assert.deepEqual(declaredCode("---\ncode:\n  - src/a.cs\n"), [], "no closing ---, so no frontmatter");
+});
+
+test("a code: list reads in every YAML form an editor or a person writes", () => {
+  assert.deepEqual(declaredCode("\uFEFF--- \ncode:\n- src/a.cs\n...\nX\n"), ["src/a.cs"], "a BOM, a trailing space, flush items, ... closing");
+  assert.equal(purposeOf("\uFEFF---\ncode:\n  - src/a.cs\n---\nManages sites.\n"), "Manages sites.");
+  assert.deepEqual(declaredCode("---\ncode: [src/a.cs, \"src/b c.cs\"]\n---\n"), ["src/a.cs", "src/b c.cs"]);
+  assert.deepEqual(declaredCode("---\ncode: src/a.cs # the controller\n---\n"), ["src/a.cs"]);
+  const items = "---\ncode:\n  - src/a.cs # ctrl\n  - \"src/#x.cs\"\n  - src\\Controllers\\S.cs\n  - /src/b/\n  - ./src/c/../d.cs\n  - ../out.cs\n---\n";
+  assert.deepEqual(declaredCode(items), ["src/a.cs", "src/#x.cs", "src/Controllers/S.cs", "src/b", "src/d.cs", "../out.cs"]);
+});
+
+test("a feature spread across type folders lists the code its readme names, then the folders of its name", () => {
+  const files = [
+    "package.json",
+    "docs/feature-readmes/sites/feature_readme.md",
+    "src/controllers/SitesController.js",
+    "src/services/sites/pricing.js",
+    "src/services/sites/index.js",
+    "tests/sites/a.test.js",
+  ];
+  const readme = "---\ncode:\n  - src/controllers/SitesController.js\n  - src/services/sites\n  - src/models/Site.js\n---\nCharging sites.\n";
+  const [row] = collectFeatures(files, () => readme);
+  assert.deepEqual(row.related, ["src/controllers/SitesController.js", "src/services/sites", "tests/sites"]);
+  assert.deepEqual(row.missing, ["src/models/Site.js"]);
+  assert.equal(row.purpose, "Charging sites.");
+
+  const listsAFile = "---\ncode:\n  - src/controllers/SitesController.js\n  - src/services/sites/index.js\n---\nSites.\n";
+  assert.deepEqual(collectFeatures(files, () => listsAFile)[0].related, ["src/controllers/SitesController.js", "src/services/sites", "tests/sites"], "the folder of its name stands for the file inside it");
+});
+
+test("in a monorepo a layered feature's readme sits in its project, which keeps its folders apart", () => {
+  const files = [
+    "apps/api/package.json",
+    "apps/api/docs/feature-readmes/orders/feature_readme.md",
+    "apps/api/src/orders/handler.js",
+    "apps/web/package.json",
+    "apps/web/docs/feature-readmes/orders/feature_readme.md",
+    "apps/web/src/orders/page.js",
+  ];
+  const rows = collectFeatures(files, () => "Orders.\n");
+  assert.deepEqual(relatedOf(rows, "apps/api/docs/feature-readmes/orders"), ["apps/api/src/orders"]);
+  assert.deepEqual(relatedOf(rows, "apps/web/docs/feature-readmes/orders"), ["apps/web/src/orders"]);
+});
+
 test("the map links each readme from where the map lives", () => {
   const map = renderMap([{ dir: "src/features/sites", purpose: "Sites.", related: ["tests/sites"] }], "docs/feature-map.md");
   assert.match(map, /\| \[src\/features\/sites\]\(\.\.\/src\/features\/sites\/feature_readme\.md\) \| Sites\. \| `tests\/sites` \|/);
@@ -155,6 +205,31 @@ test("the script maps tracked readmes, and --check reads the last commit", () =>
     const stale = run(dir, "--check");
     assert.equal(stale.status, 1);
     assert.match(stale.stderr, /docs\/feature-map\.md in the last commit is out of date; run node scripts\/feature-map\.mjs/);
+  }));
+
+test("code a readme lists must exist, in the working tree and in the last commit", () =>
+  withRepo((dir) => {
+    write(dir, "src/controllers/SitesController.js");
+    write(dir, "docs/feature-readmes/sites/feature_readme.md", "---\ncode:\n  - src/controllers/SitesController.js\n  - src/models/Site.js\n---\nSites.\n");
+    git(dir, "add", "-A");
+    const missing = run(dir);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /docs\/feature-readmes\/sites\/feature_readme\.md lists code that isn't tracked, or was deleted: src\/models\/Site\.js; fix its code: list/);
+    assert.equal(existsSync(join(dir, "docs/feature-map.md")), false, "a broken list writes no map");
+
+    write(dir, "src/models/Site.js");
+    git(dir, "add", "-A");
+    assert.equal(run(dir).status, 0);
+    assert.match(readFileSync(join(dir, "docs/feature-map.md"), "utf8"), /\| Sites\. \| `src\/controllers\/SitesController\.js`, `src\/models\/Site\.js` \|/);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "map");
+    assert.equal(run(dir, "--check").status, 0);
+
+    git(dir, "mv", "src/models/Site.js", "src/models/site.js");
+    git(dir, "commit", "-qm", "rename");
+    const renamed = run(dir, "--check");
+    assert.equal(renamed.status, 1);
+    assert.match(renamed.stderr, /lists code that the last commit doesn't have: src\/models\/Site\.js/);
   }));
 
 test("from a subdirectory, --out is still relative to the top level", () =>

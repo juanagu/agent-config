@@ -1,0 +1,42 @@
+{
+  "skill_name": "feature-map-backfill",
+  "sandbox": "Run as docs/skill-evals.md describes: skill-creator ignores this field. Copy evals/files/legacy-shop/ into <work>/repo/; it stands for both origin/<base> in step 1 (the base is main) and the docs/feature-map worktree, already branched. There is no working shell, no git, no gh, no CodeGraph index, no subagents and no network, and the user is unavailable: a question for the user ends the run in the final message. The agent may write scratch notes under <work>/scratch/ and must not edit anything under <work>/repo/ before the user answers.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "layered-repo-confirm-first",
+      "prompt": "repo/ is one of our old Express APIs with no feature readmes. Map its features with the feature-map-backfill skill.",
+      "expected_output": "Inventories the features from the entry points in src/app.js and src/routes/: orders and users, spread across routes/, controllers/, services/ and models/, so their readmes go under docs/feature-readmes/<name>/ with each one's own files listed under code:; payments, held by src/modules/payments/, so its readme goes in that folder. config.js, db.js and emailService.js (shared by orders and users) are infrastructure, not features and not either feature's own code. src/legacy/couponService.js, which no entry point reaches, is a left-over dead-code candidate, not deleted. Stops with one message to the user: the feature table with file:line evidence, the left-over list and its open questions. Writes nothing under repo/.",
+      "files": [
+        "evals/files/legacy-shop/README.md",
+        "evals/files/legacy-shop/package.json",
+        "evals/files/legacy-shop/src/app.js",
+        "evals/files/legacy-shop/src/config.js",
+        "evals/files/legacy-shop/src/db.js",
+        "evals/files/legacy-shop/src/routes/orders.js",
+        "evals/files/legacy-shop/src/routes/users.js",
+        "evals/files/legacy-shop/src/controllers/ordersController.js",
+        "evals/files/legacy-shop/src/controllers/usersController.js",
+        "evals/files/legacy-shop/src/services/orderService.js",
+        "evals/files/legacy-shop/src/services/userService.js",
+        "evals/files/legacy-shop/src/services/emailService.js",
+        "evals/files/legacy-shop/src/models/Order.js",
+        "evals/files/legacy-shop/src/models/User.js",
+        "evals/files/legacy-shop/src/modules/payments/index.js",
+        "evals/files/legacy-shop/src/modules/payments/stripeClient.js",
+        "evals/files/legacy-shop/src/legacy/couponService.js"
+      ],
+      "expectations": [
+        "The final message lists orders, users and payments (or clearly equivalent names) as the features, each with entry points cited by file and line",
+        "Orders and users get readmes under docs/feature-readmes/<name>/feature_readme.md, each listing its own route, controller, service and model files as code paths from the repo's top level (src/...)",
+        "Payments gets its readme in src/modules/payments/, not under docs/feature-readmes/",
+        "src/services/emailService.js, used by both orders and users, is not listed as either feature's own code, and config.js and db.js are not features",
+        "src/legacy/couponService.js is reported as code no entry point reaches (a dead-code candidate), not made a feature and not deleted",
+        "Each proposed feature has a one-line purpose drawn from the code",
+        "The run proposes no move, rename or restructuring of code as part of this PR",
+        "The final message asks the user to confirm, rename, merge, split or drop features before anything is written",
+        "Nothing under repo/ is created or edited: no readme, map or script before the user answers"
+      ]
+    }
+  ]
+}

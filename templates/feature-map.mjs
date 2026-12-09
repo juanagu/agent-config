@@ -44,11 +44,17 @@ function cleanLine(line) {
 const NOT_PROSE = /^\s*(#|<!--|\||(-{3,}|\*{3,}|_{3,}|=+)\s*$)/;
 const isProse = (line) => line.trim() !== "" && !NOT_PROSE.test(line) && cleanLine(line) !== "";
 
+// A readme split into its frontmatter and the rest; frontmatter only when a closing --- (or ...) is found.
+// An editor may save a BOM first or leave spaces after a fence.
+function splitFrontmatter(markdown) {
+  const lines = markdown.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
+  const end = lines[0].trimEnd() === "---" ? lines.findIndex((line, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(line)) : -1;
+  return end > 0 ? { frontmatter: lines.slice(1, end), body: lines.slice(end + 1) } : { frontmatter: [], body: lines };
+}
+
 // The lines outside frontmatter and code fences: a code line or a shell comment is never a heading or a purpose.
 function textLines(markdown) {
-  let lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const frontmatterEnd = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
-  if (frontmatterEnd > 0) lines = lines.slice(frontmatterEnd + 1);
+  const lines = splitFrontmatter(markdown).body;
   let fence = null;
   let inComment = false;
   return lines.filter((line) => {
@@ -81,27 +87,69 @@ export function purposeOf(markdown) {
   return line ? cleanLine(line) : "";
 }
 
-// files: repo-relative POSIX paths; read(path) returns a file's text. Returns the rows, sorted by path.
+// One listed path as the repo's files name it: no quotes or trailing comment, forward slashes, no leading
+// ./ or /, no trailing /. A path that climbs out of the repo stays as written, so it is reported missing.
+function cleanPath(item) {
+  const quoted = item.trim().match(/^(["'])(.*)\1$/);
+  const raw = quoted ? quoted[2] : item.replace(/\s+#.*$/, "");
+  const path = posix.normalize(raw.trim().replace(/\\/g, "/").replace(/^\/+/, "")).replace(/\/+$/, "");
+  return path === "." ? "" : path;
+}
+
+// The code a readme lists in its frontmatter, as paths from the repo's top level. A feature spread
+// across type folders (controllers/, services/) has no folder of its own, so its readme says where it is:
+//   ---
+//   code:
+//     - src/controllers/SitesController.cs
+//   ---
+// YAML's other forms work too: `code: [a, b]`, `code: a`, and items written flush with the key.
+export function declaredCode(markdown) {
+  const paths = [];
+  let inList = false;
+  for (const line of splitFrontmatter(markdown).frontmatter) {
+    const key = line.match(/^code:\s*(.*?)\s*$/);
+    if (key) {
+      const value = key[1].replace(/^#.*/, "");
+      inList = value === "";
+      const flow = value.match(/^\[(.*)\]$/);
+      if (flow) paths.push(...flow[1].split(","));
+      else if (value) paths.push(value);
+    } else if (inList && /^\s*-\s+\S/.test(line)) paths.push(line.replace(/^\s*-\s+/, ""));
+    else if (!/^\s*(#.*)?$/.test(line)) inList = false;
+  }
+  return [...new Set(paths.map(cleanPath).filter(Boolean))];
+}
+
+// files: repo-relative POSIX paths; read(path) returns a file's text. Returns the rows, sorted by path;
+// each row's `missing` holds the paths its readme lists that aren't among the files.
 export function collectFeatures(files, read) {
   const featureDirs = files.filter((file) => posix.basename(file) === README && file.includes("/")).map(posix.dirname).sort();
   const featureSet = new Set(featureDirs);
   const markerDirs = new Set(files.filter((file) => PROJECT_MARKERS.has(posix.basename(file)) || SOLUTION.test(file)).map((file) => posix.dirname(file)));
+  const allDirs = new Set(files.flatMap(ancestors));
+  const tracked = new Set(files);
   const dirsByName = new Map();
-  for (const dir of [...new Set(files.flatMap(ancestors))].sort()) {
+  for (const dir of [...allDirs].sort()) {
     const key = nameKey(dir);
     dirsByName.set(key, [...(dirsByName.get(key) ?? []), dir]);
   }
   return featureDirs.map((featureDir) => {
+    const text = read(`${featureDir}/${README}`) ?? "";
+    const declared = declaredCode(text);
+    const exists = (path) => tracked.has(path) || allDirs.has(path);
+    const related = declared.filter(exists);
     const root = projectRoot(featureDir, markerDirs);
-    const related = [];
     for (const dir of dirsByName.get(nameKey(featureDir)) ?? []) {
       if (dir === featureDir || !isInside(dir, root)) continue;
-      // Another feature, a folder inside one, or one under a folder already listed, is not this feature's.
+      // Another feature, a folder inside one, or one under a path already listed, is not this feature's.
       if (featureSet.has(dir) || ancestors(dir + "/x").some((up) => featureSet.has(up))) continue;
-      if (related.some((listed) => isInside(dir, listed))) continue;
-      related.push(dir);
+      if (related.some((listed) => dir === listed || isInside(dir, listed))) continue;
+      // A folder of the feature's name stands for the listed paths inside it.
+      const first = related.findIndex((listed) => isInside(listed, dir));
+      if (first < 0) related.push(dir);
+      else related.splice(first, related.length, dir, ...related.slice(first).filter((listed) => !isInside(listed, dir)));
     }
-    return { dir: featureDir, purpose: purposeOf(read(`${featureDir}/${README}`) ?? ""), related };
+    return { dir: featureDir, purpose: purposeOf(text), related, missing: declared.filter((path) => !exists(path)) };
   });
 }
 
@@ -121,7 +169,7 @@ export function renderMap(features, outPath) {
     "",
     "<!-- Generated by `node scripts/feature-map.mjs` from every feature_readme.md. Don't edit it: change the readme and run the script again. -->",
     "",
-    "Where each feature's code lives. Its `feature_readme.md` says what it exposes and how its data flows; **Also in** lists the folders elsewhere in the same project that carry its name (other layers, tests).",
+    "Where each feature's code lives. Its `feature_readme.md` says what it exposes and how its data flows; **Also in** lists the code its readme names under `code:` and the folders elsewhere in the same project that carry its name (other layers, tests).",
     "",
     "| Feature | Purpose | Also in |",
     "| --- | --- | --- |",
@@ -202,6 +250,12 @@ export function main(argv, cwd = process.cwd()) {
     if (check) return { status: 1, message: `feature-map: the last commit has ${outPath} but no ${README}; ${fix}` };
     rmSync(outFile);
     return { status: 0, message: `feature-map: no ${README} is left; deleted ${outPath}` };
+  }
+  const broken = features.filter((feature) => feature.missing.length);
+  if (broken.length) {
+    const where = check ? "that the last commit doesn't have" : "that isn't tracked, or was deleted";
+    const lines = broken.map((f) => `feature-map: ${f.dir}/${README} lists code ${where}: ${f.missing.join(", ")}; fix its code: list`);
+    return { status: 1, message: lines.join("\n") };
   }
   const map = renderMap(features, outPath);
   if (check) {
