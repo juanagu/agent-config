@@ -69,6 +69,10 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
+      # The feature map (AGENTS.md, Feature folders), where the repo has its script. The `paths`
+      # filter skips a push of feature readmes alone; the pre-push hook catches that one.
+      - run: node scripts/feature-map.mjs --check
+        if: hashFiles('scripts/feature-map.mjs') != ''
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test

@@ -83,7 +83,7 @@ Every agent ends with the same four-section report (changed, verified, deviation
 
 ![The git guard in an agent's shell on main: git commit, git push origin main and git commit --no-verify are blocked with a message saying what to do instead; git switch -c fix/typo followed by git commit runs](docs/assets/git-guard.svg)
 
-**Templates** ([`templates/`](templates/)). A two-tier GitHub Actions workflow (fast on every PR, full on a release tag, plus a weekly `npm audit`) and a pre-push hook that mirrors the fast tier, for a new repo.
+**Templates** ([`templates/`](templates/)). A two-tier GitHub Actions workflow (fast on every PR, full on a release tag, plus a weekly `npm audit`) a pre-push hook that mirrors the fast tier, and the generator of the feature map (`AGENTS.md`, Feature folders), for a new repo.
 
 ## How it works
 

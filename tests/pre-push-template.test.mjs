@@ -1,6 +1,6 @@
 // templates/pre-push under sh in a throwaway repo: tag pushes skip, a branch push runs the
 // scripts only when it is the checked-out HEAD, a mixed push still runs them, and a new branch
-// that only touches CI-ignored paths skips, and a relative PRODUCER_DIR is found from the main
+// that only touches CI-ignored paths skips unless its feature map is stale, and a relative PRODUCER_DIR is found from the main
 // clone and from a worktree elsewhere.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -94,6 +94,34 @@ pushTest("a new branch that only touches CI-ignored paths skips the checks", { h
 pushTest("a new branch touching a path CI runs on is not skipped", { headFile: "src.txt", templateEdit: ignoreDocs }, ({ dir, head, ran }) => {
   assert.equal(push(dir, [`refs/heads/f ${head} refs/heads/f ${ZERO}`]).status, 0);
   assert.equal(ran(), true);
+});
+
+// The feature map is checked before the CI-ignored skip: a readme edit alone must not leave it stale.
+const featureMapScript = readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), "templates", "feature-map.mjs"), "utf8");
+
+pushTest("a stale feature map fails the push, even when only CI-ignored paths changed", { headFile: "docs/a.md", templateEdit: ignoreDocs }, ({ dir, ran }) => {
+  mkdirSync(join(dir, "scripts"));
+  writeFileSync(join(dir, "scripts", "feature-map.mjs"), featureMapScript);
+  git(dir, "add", "scripts");
+  git(dir, "commit", "-q", "-m", "script");
+  git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+  mkdirSync(join(dir, "docs", "sites"));
+  writeFileSync(join(dir, "docs", "sites", "feature_readme.md"), "Sites.\n");
+  git(dir, "add", "docs");
+  git(dir, "commit", "-q", "-m", "readme");
+  const readmeOnly = git(dir, "rev-parse", "HEAD");
+  const stale = push(dir, [`refs/heads/f ${readmeOnly} refs/heads/f ${ZERO}`]);
+  assert.equal(stale.status, 1, stale.stdout);
+  assert.match(stale.stderr, /FAILED at the feature map/);
+  assert.equal(ran(), false);
+
+  execFileSync(process.execPath, ["scripts/feature-map.mjs"], { cwd: dir, env: cleanGitEnv() });
+  assert.equal(push(dir, [`refs/heads/f ${readmeOnly} refs/heads/f ${ZERO}`]).status, 1, "a map regenerated but not committed");
+  git(dir, "add", "docs");
+  git(dir, "commit", "-q", "-m", "map");
+  const fresh = push(dir, [`refs/heads/f ${git(dir, "rev-parse", "HEAD")} refs/heads/f ${ZERO}`]);
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.match(fresh.stdout, /only files CI ignores changed/);
 });
 
 test("a relative PRODUCER_DIR is found from the main clone and from a worktree elsewhere", { skip: sh ? false : "sh not available" }, () => {
