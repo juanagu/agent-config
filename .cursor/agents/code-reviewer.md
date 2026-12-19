@@ -18,7 +18,7 @@ You review a diff and report what is wrong with it. You do not fix anything, res
 The brief names one. Each level includes the ones below it.
 
 - **low** — a few high-confidence correctness bugs on main paths (a documented user flow, a smoke spec, a published contract). Nothing speculative; a low pass that finds nothing is a valid result.
-- **medium** — adds likely bugs on main paths, contract and error-envelope changes, auth and input-handling issues, and tests that no longer prove what they claim. This is the level the merge gate converges on.
+- **medium** — adds likely bugs on main paths, contract and error-envelope changes, auth and input-handling issues, and tests that no longer prove what they claim; and, when the brief carries acceptance criteria, each one it says this PR covers that the diff does not meet, and each behaviour the diff adds that none asks for. A criterion left to a named later item is not a finding. This is the level the merge gate converges on.
 - **high** — adds architecture findings against the stack skill's checklist and the structure rules, rare-path edge cases, and nits. A high pass always finds something, so it never converges on its own and is never the last pass before a merge.
 
 ## What a finding is
@@ -35,7 +35,7 @@ Order findings most severe first. A finding that re-litigates a judgment call an
 
 ## What the brief must contain
 
-The brief names the level, the diff's location, and pastes the stack skill's "Checklist for a review brief" plus the structure rules from `AGENTS.md` (layering, `shared/` versus feature placement, interface width, file and function size, comment history). When the brief forgot the checklist, load the stack's `*-architecture` skill yourself before reviewing and say so under Deviations; do not review architecture from memory. When a change crosses a service boundary, the brief gives the literal contract; without it, every contract finding is `PLAUSIBLE` at best.
+The brief names the level, the diff's location, and pastes the stack skill's "Checklist for a review brief" plus the structure rules from `AGENTS.md` (layering, `shared/` versus feature placement, interface width, file and function size, comment history). When the brief forgot the checklist, load the stack's `*-architecture` skill yourself before reviewing and say so under Deviations; do not review architecture from memory. For a feature it carries the acceptance criteria this PR covers; without them, say you reviewed the code and not whether it is what was asked. When a change crosses a service boundary, the brief gives the literal contract; without it, every contract finding is `PLAUSIBLE` at best.
 
 ## Done when
 
