@@ -66,9 +66,12 @@ export function findNpmDirs(root) {
     const lockPath = join(dir, "package-lock.json");
     const locked = existsSync(lockPath);
     const covered = ancestors.some((ancestor) => covers(ancestor, dir));
-    const managed = !locked && !covered && existsSync(join(dir, "package.json")) && (otherManager(dir) || workspaceGlobs(dir).length > 0);
-    if (locked || managed || (!covered && declaresDependencies(dir))) found.push(dir);
+    const hasManifest = existsSync(join(dir, "package.json"));
+    const managed = !locked && !covered && hasManifest && otherManager(dir);
+    const unlockedWorkspace = !locked && !covered && hasManifest && workspaceGlobs(dir).length > 0;
+    if (locked || managed || unlockedWorkspace || (!covered && declaresDependencies(dir))) found.push(dir);
     const root = locked || managed || workspaceGlobs(dir).length > 0;
+    // Only another manager's root claims its whole tree; an npm root covers what its lock or globs name.
     const next = root ? [...ancestors, { dir, wholeTree: managed, packages: locked ? (readJson(lockPath).packages ?? {}) : {} }] : ancestors;
     for (const entry of readEntries(dir)) {
       if (isWalkable(dir, entry)) visit(join(dir, entry.name), next);
@@ -82,7 +85,8 @@ export const findLockfileDirs = (root) => findNpmDirs(root).filter((dir) => exis
 
 // One result per npm project, keyed by its path relative to the repo ("." for the root). `[]` means
 // the repo has no package.json anywhere; a project without a lockfile is reported as skipped.
-// Once one project finds the endpoint down, the rest try once each instead of repeating the retries.
+// While the endpoint is down, each project tries once instead of repeating the retries; the next success
+// gives the rest their retries back.
 export async function auditNpmProjects(root, options = {}) {
   const results = [];
   let current = options;
@@ -90,7 +94,7 @@ export async function auditNpmProjects(root, options = {}) {
     const path = relative(root, dir).replace(/\\/g, "/") || ".";
     try {
       const result = await auditNpm(dir, current);
-      if (result.endpointDown) current = { ...options, attempts: 1 };
+      current = result.endpointDown ? { ...options, attempts: 1 } : result.source === "lockfile" ? current : options;
       results.push({ path, ...result });
     } catch (error) {
       results.push({ path, error: `npm audit failed: ${error.message}` });

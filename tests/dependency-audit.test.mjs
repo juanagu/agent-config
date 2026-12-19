@@ -450,6 +450,31 @@ test("an npm workspace root with no lock, or a bun one, is one skipped entry", a
   }
 });
 
+test("an unlocked npm workspace root leaves a project its globs don't match listed", (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "package.json"), JSON.stringify({ private: true, workspaces: ["packages/*"] }));
+  write(join(dir, "packages", "api", "package.json"), WITH_DEPS);
+  write(join(dir, "infra", "lambda", "package.json"), WITH_DEPS);
+  assert.deepEqual(findNpmDirs(dir).map((d) => relative(dir, d) || "."), [".", "infra/lambda"]);
+});
+
+test("a success after the endpoint was down gives the next projects their retries back", async (t) => {
+  const dir = freshDir(t);
+  for (const app of ["a", "b", "c"]) {
+    write(join(dir, app, "package.json"), WITH_DEPS);
+    write(join(dir, app, "package-lock.json"), JSON.stringify(LOCK));
+  }
+  const calls = { a: 0, b: 0, c: 0 };
+  const exec = (cwd) => {
+    const app = cwd.slice(-1);
+    calls[app]++;
+    return { stdout: app === "b" ? JSON.stringify(PROD_REPORT) : ENDPOINT_DOWN };
+  };
+  await auditNpmProjects(dir, { exec, sleep: noSleep });
+  assert.equal(calls.a, 3);
+  assert.equal(calls.c, 3);
+});
+
 test("an evals folder with its own lock is audited", (t) => {
   const dir = freshDir(t);
   write(join(dir, "evals", "package.json"), WITH_DEPS);
