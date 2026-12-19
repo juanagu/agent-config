@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -123,6 +123,27 @@ test("a picture not made from its JSON fails, in the commit that adds it as in a
     assert.equal(fresh.stderr, "");
   });
 });
+
+test("a first stamp refuses a picture older than its JSON", () => {
+  const flow = diagram("API", [{ path: "src/a.cs" }]);
+  withRepo({ "src/a.cs": "1" }, (dir) => {
+    write(dir, "docs/flow.png", EXPORTED);
+    write(dir, "docs/flow.json", flow);
+    utimesSync(join(dir, "docs", "flow.png"), new Date(2000, 0, 1), new Date(2000, 0, 1));
+    const refused = run(dir, "--stamp", "docs/flow.json");
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /older than flow\.json; export it again/);
+    write(dir, "docs/flow.png", EXPORTED);
+    assert.equal(run(dir, "--stamp", "docs/flow.json").status, 0);
+  });
+});
+
+test("a content collection's frontmatter is the site's, even under a docs folder", () =>
+  withRepo({ "src/content/docs/errors.md": "---\ncode:\n  - E1001\n---\n# Errors\n" }, (dir) => {
+    const result = run(dir);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /E1001/);
+  }));
 
 test("a stamp leaves a valid PNG and is written once", () => {
   const png = addStamp(EXPORTED, "abc");

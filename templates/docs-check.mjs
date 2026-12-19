@@ -10,15 +10,16 @@
 //        node scripts/docs-check.mjs --stamp <json>...   after exporting a PNG: records in it what it shows
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { crc32 } from "node:zlib";
 import { declaredCode } from "./feature-map.mjs";
 
 // Where docs live. Elsewhere `code:` may be a site's own content field.
-const DOC_PATHS = [":(glob)*.md", ":(glob)**/README.md", ":(glob)**/docs/**/*.md"];
-const DIAGRAM_PATHS = [":(glob)**/docs/**/*.json"];
+// A content collection (Astro's `src/content/docs/`, Starlight's pages) keeps the site's own frontmatter.
+const NOT_DOCS = ":(exclude,glob)**/src/content/**";
+const DOC_PATHS = [":(glob)*.md", ":(glob)**/README.md", ":(glob)**/docs/**/*.md", NOT_DOCS];
+const DIAGRAM_PATHS = [":(glob)**/docs/**/*.json", NOT_DOCS];
 // A feature readme changes when it would mislead, not with every commit, and feature-map.mjs checks its paths.
 const FEATURE_README = "feature_readme.md";
 // ADRs, PRDs and RFCs, and their diagrams, record a moment: later changes to the code don't make them wrong.
@@ -85,6 +86,18 @@ export function readStamp(png) {
   return "";
 }
 
+// PNG's chunk checksum, here rather than node:zlib's crc32, which Node 22.0 and 22.1 lack.
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const byte of bytes) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
 export function addStamp(png, hash) {
   if (!png.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) throw new Error("not a PNG");
   const body = Buffer.from(`tEXt${STAMP_KEY}\0${hash}`, "latin1");
@@ -96,7 +109,8 @@ export function addStamp(png, hash) {
   return Buffer.concat([png.subarray(0, headerEnd), length, body, crc, png.subarray(headerEnd)]);
 }
 
-// Refuses a picture already stamped from another version of the JSON: an export replaces the file and its stamp.
+// Refuses a picture already stamped from another version of the JSON (an export replaces the file and its
+// stamp), and an unstamped one older than its JSON, which was exported before the JSON's last edit.
 function stamp(jsonPath) {
   const diagram = parseDiagram(readFileSync(jsonPath, "utf8"));
   if (!diagram) throw new Error(`${jsonPath} is not an archify diagram`);
@@ -105,6 +119,7 @@ function stamp(jsonPath) {
   const current = readStamp(png);
   if (current === hash) return;
   if (current) throw new Error(`${pngOf(jsonPath)} was made from another version of ${posix.basename(jsonPath)}; export it again, then stamp it`);
+  if (statSync(pngOf(jsonPath)).mtimeMs < statSync(jsonPath).mtimeMs) throw new Error(`${pngOf(jsonPath)} is older than ${posix.basename(jsonPath)}; export it again, then stamp it`);
   writeFileSync(pngOf(jsonPath), addStamp(png, hash));
 }
 
