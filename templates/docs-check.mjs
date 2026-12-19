@@ -13,7 +13,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { declaredCode } from "./feature-map.mjs";
+// The `code:` reader is feature-map.mjs's, so both read a doc's list the same way. Loaded so that a repo
+// missing it gets a message instead of a stack trace on every push.
+const featureMap = await import("./feature-map.mjs").catch(() => null);
+const MISSING_FEATURE_MAP = "needs scripts/feature-map.mjs beside it (copy templates/feature-map.mjs from the agent-config repo), whose code: reader it uses";
 
 // Where docs live. Elsewhere `code:` may be a site's own content field.
 // A content collection (Astro's `src/content/docs/`, Starlight's pages) keeps the site's own frontmatter.
@@ -142,7 +145,7 @@ export function checkDocs({ files, docs, diagrams, read, changedAfter }) {
 
   for (const doc of docs) {
     if (posix.basename(doc) === FEATURE_README || RECORD.test(doc)) continue;
-    const { paths, unsupported } = declaredCode(read(doc).toString("utf8"));
+    const { paths, unsupported } = featureMap.declaredCode(read(doc).toString("utf8"));
     if (unsupported) warnings.push(`${doc}: its code: isn't a list this reads; write one "- <path>" per line`);
     else if (paths.length) compare(doc, paths);
   }
@@ -228,6 +231,7 @@ export function main(argv, cwd = process.cwd()) {
     return { status: 0, message: "" };
   }
   if (flag && !(flag === "--base" && values.length === 1)) throw new Error(`unknown arguments '${argv.join(" ")}' (use --base <ref> or --stamp <json>...)`);
+  if (typeof featureMap?.declaredCode !== "function") throw new Error(MISSING_FEATURE_MAP);
   const top = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" }).trim();
   return check(top, values[0] ?? "");
 }

@@ -145,6 +145,14 @@ test("a content collection's frontmatter is the site's, even under a docs folder
     assert.doesNotMatch(result.stderr, /E1001/);
   }));
 
+test("without feature-map.mjs beside it, the check says what to copy instead of a stack trace", () =>
+  withRepo({ "docs/a.md": doc("src/a.cs"), "src/a.cs": "1" }, (dir) => {
+    rmSync(join(dir, "scripts", "feature-map.mjs"));
+    const result = run(dir);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /^docs-check: needs scripts\/feature-map\.mjs beside it/);
+  }));
+
 test("a stamp leaves a valid PNG and is written once", () => {
   const png = addStamp(EXPORTED, "abc");
   assert.equal(readStamp(EXPORTED), "");
