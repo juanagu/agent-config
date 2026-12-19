@@ -325,9 +325,11 @@ test("every lockfile under the repo is found; node_modules, build output and nes
   assert.deepEqual(rel, [".", "apps/web", "packages/contracts/typescript"]);
 });
 
+const WITH_DEPS = JSON.stringify({ dependencies: { x: "1.0.0" } });
+
 test("auditNpmProjects reports each lockfile by its path, with the root skipped when it has no lockfile", async (t) => {
   const dir = freshDir(t);
-  write(join(dir, "package.json"), "{}");
+  write(join(dir, "package.json"), WITH_DEPS);
   const nested = join(dir, "packages", "contracts", "typescript");
   write(join(nested, "package.json"), "{}");
   write(join(nested, "package-lock.json"), JSON.stringify(LOCK));
@@ -343,13 +345,13 @@ test("a nested package.json is covered only when its root lock lists it or the r
   const dir = freshDir(t);
   write(join(dir, "package.json"), JSON.stringify({ workspaces: ["apps/*", "libs/**"] }));
   write(join(dir, "package-lock.json"), JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, "packages/locked": { version: "1.0.0" } } }));
-  for (const member of ["packages/locked", "apps/web", "libs/a/b", "tools/stray", "apps/web/deep/extra"]) write(join(dir, member, "package.json"), "{}");
+  for (const member of ["packages/locked", "apps/web", "libs/a/b", "tools/stray", "apps/web/deep/extra"]) write(join(dir, member, "package.json"), WITH_DEPS);
   const rel = findNpmDirs(dir).map((d) => d.slice(dir.length + 1) || ".").sort();
   assert.deepEqual(rel, [".", "apps/web/deep/extra", "tools/stray"]);
   const results = await auditNpmProjects(dir, { exec: () => ({ stdout: JSON.stringify(PROD_REPORT) }), sleep: noSleep });
   assert.deepEqual(results.filter((r) => r.skipped).map((r) => r.path), ["apps/web/deep/extra", "tools/stray"]);
   const lonely = freshDir(t);
-  write(join(lonely, "tools", "package.json"), "{}");
+  write(join(lonely, "tools", "package.json"), WITH_DEPS);
   assert.deepEqual(await auditNpmProjects(lonely), [{ path: "tools", skipped: "no package-lock.json (npm audit needs one)" }]);
 });
 
@@ -376,4 +378,37 @@ test("pins are found at any depth, and a nested .git folder's Dockerfiles are an
   write(join(dir, "vendor", "sub", "Dockerfile"), "FROM node:18\n");
   write(join(dir, "vendor", "sub", ".git"), "gitdir: elsewhere");
   assert.deepEqual(findPins(dir).map((p) => p.file), ["a/b/c/d/Dockerfile"]);
+});
+
+test("a yarn or pnpm workspace with no package-lock is one skipped entry, not one per package", async (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "package.json"), JSON.stringify({ workspaces: ["packages/*"], devDependencies: { x: "1.0.0" } }));
+  write(join(dir, "pnpm-lock.yaml"), "");
+  for (const member of ["packages/a", "packages/b", "packages/c"]) write(join(dir, member, "package.json"), WITH_DEPS);
+  assert.deepEqual(await auditNpmProjects(dir), [{ path: ".", skipped: "no package-lock.json (npm audit needs one)" }]);
+});
+
+test("a package.json that declares no dependencies has nothing to audit; one that doesn't parse is still listed", (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "package-lock.json"), JSON.stringify(LOCK));
+  write(join(dir, "package.json"), WITH_DEPS);
+  write(join(dir, "test", "fixtures", "esm", "package.json"), JSON.stringify({ type: "module" }));
+  write(join(dir, "tools", "broken", "package.json"), "{ not json");
+  assert.deepEqual(findNpmDirs(dir).map((d) => d.slice(dir.length + 1) || "."), [".", "tools/broken"]);
+});
+
+test("once the endpoint is down for one project, the next ones try once instead of retrying", async (t) => {
+  const dir = freshDir(t);
+  for (const app of ["a", "b", "c"]) {
+    write(join(dir, app, "package.json"), WITH_DEPS);
+    write(join(dir, app, "package-lock.json"), JSON.stringify(LOCK));
+  }
+  let calls = 0;
+  const exec = () => {
+    calls++;
+    return { stdout: ENDPOINT_DOWN };
+  };
+  const results = await auditNpmProjects(dir, { exec, sleep: noSleep });
+  assert.deepEqual(results.map((r) => r.source), ["lockfile", "lockfile", "lockfile"]);
+  assert.equal(calls, 3 + 1 + 1);
 });
