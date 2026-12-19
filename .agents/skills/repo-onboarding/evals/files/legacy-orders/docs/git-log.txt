@@ -1,0 +1,4 @@
+a91c2e0 2025-03-02 feat: initial orders API on the orders MySQL database that already existed
+7be1104 2025-03-10 fix: confirm returns 409 when the order isn't pending
+4d0e7aa 2025-04-15 feat: confirm invoices by calling billing over HTTP; synchronous because billing doesn't consume the queue yet
+c03d9a2 2025-06-21 feat: 5% discount on orders over 10000
