@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dependabotAlerts } from "./dependabot.mjs";
 import { evaluatePin, loadReleases } from "./node-runtime.mjs";
-import { auditNpm } from "./npm-audit.mjs";
+import { auditNpmProjects } from "./npm-projects.mjs";
 import { findPins } from "./pins.mjs";
 import { writeStamp } from "./stamp.mjs";
 
@@ -87,8 +87,10 @@ export async function auditRepoSafely(dir, index, audit = auditRepo) {
 
 async function auditRepo(dir, index) {
   console.error(`Auditing ${dir} ...`);
-  const npm = await guarded("npm audit", () => auditNpm(dir));
-  if (npm.error) console.error(`  ${npm.error}; ${npm.source === "lockfile" ? "reporting lockfile versions instead" : "that part is unchecked"}.`);
+  const npm = await guarded("npm audit", () => auditNpmProjects(dir));
+  for (const project of Array.isArray(npm) ? npm : []) {
+    if (project.error) console.error(`  ${project.path}: ${project.error}; ${project.source === "lockfile" ? "reporting lockfile versions instead" : "that part is unchecked"}.`);
+  }
   const runtime = await guarded("Node pins", () => runtimeVerdicts(dir, index));
   const dependabot = await guarded("Dependabot", () => dependabotAlerts(dir));
   return { dir, npm, runtime, dependabot };

@@ -9,6 +9,7 @@ import { auditRepoSafely, guarded, parseArgs, resolveDirs, siblingRepos } from "
 import { dependabotAlerts, repoSlug } from "../.agents/skills/dependency-audit/dependabot.mjs";
 import { evaluatePin, latestSecurity } from "../.agents/skills/dependency-audit/node-runtime.mjs";
 import { auditNpm, fixKind, parseAuditOutput, runNpmAudit } from "../.agents/skills/dependency-audit/npm-audit.mjs";
+import { auditNpmProjects, findLockfileDirs, findNpmDirs } from "../.agents/skills/dependency-audit/npm-projects.mjs";
 import { dockerVersions, findPins, workflowVersions } from "../.agents/skills/dependency-audit/pins.mjs";
 import { freshDir } from "./support/fixture-clone.mjs";
 
@@ -306,4 +307,73 @@ test("siblingRepos lists the git checkouts under a folder that match the prefix"
   for (const name of ["cmc-bff", "cmc-web", "other"]) mkdirSync(join(parent, name, ".git"), { recursive: true });
   mkdirSync(join(parent, "worktrees"));
   assert.deepEqual(siblingRepos(parent, "cmc-").map((dir) => dir.slice(parent.length + 1)), ["cmc-bff", "cmc-web"]);
+});
+
+// ---- nested npm projects ----
+
+const write = (path, text) => {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, text);
+};
+
+test("every lockfile under the repo is found; node_modules, build output and nested git checkouts are not entered", (t) => {
+  const dir = freshDir(t);
+  for (const path of ["package-lock.json", "packages/contracts/typescript/package-lock.json", "apps/web/package-lock.json"]) write(join(dir, path), "{}");
+  for (const skipped of ["node_modules/dep", "bin/x", "obj/x", "dist/x", "worktrees/wt", "vendor/sub"]) write(join(dir, skipped, "package-lock.json"), "{}");
+  for (const checkout of ["worktrees/wt", "vendor/sub"]) write(join(dir, checkout, ".git"), "gitdir: elsewhere");
+  const rel = findLockfileDirs(dir).map((found) => found.slice(dir.length + 1) || ".").sort();
+  assert.deepEqual(rel, [".", "apps/web", "packages/contracts/typescript"]);
+});
+
+test("auditNpmProjects reports each lockfile by its path, with the root skipped when it has no lockfile", async (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "package.json"), "{}");
+  const nested = join(dir, "packages", "contracts", "typescript");
+  write(join(nested, "package.json"), "{}");
+  write(join(nested, "package-lock.json"), JSON.stringify(LOCK));
+  const exec = (_, args) => ({ stdout: JSON.stringify(args.includes("--omit=dev") ? PROD_REPORT : REPORT) });
+  const results = await auditNpmProjects(dir, { exec, sleep: noSleep });
+  assert.deepEqual(results.map((r) => r.path), [".", "packages/contracts/typescript"]);
+  assert.ok(results[0].skipped);
+  assert.deepEqual([results[1].source, results[1].findings.length], ["npm audit", 3]);
+  assert.deepEqual(await auditNpmProjects(freshDir(t)), [], "no package.json anywhere is an empty list, not a missing lockfile");
+});
+
+test("a nested package.json is covered only when its root lock lists it or the root's workspaces match it", async (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "package.json"), JSON.stringify({ workspaces: ["apps/*", "libs/**"] }));
+  write(join(dir, "package-lock.json"), JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, "packages/locked": { version: "1.0.0" } } }));
+  for (const member of ["packages/locked", "apps/web", "libs/a/b", "tools/stray", "apps/web/deep/extra"]) write(join(dir, member, "package.json"), "{}");
+  const rel = findNpmDirs(dir).map((d) => d.slice(dir.length + 1) || ".").sort();
+  assert.deepEqual(rel, [".", "apps/web/deep/extra", "tools/stray"]);
+  const results = await auditNpmProjects(dir, { exec: () => ({ stdout: JSON.stringify(PROD_REPORT) }), sleep: noSleep });
+  assert.deepEqual(results.filter((r) => r.skipped).map((r) => r.path), ["apps/web/deep/extra", "tools/stray"]);
+  const lonely = freshDir(t);
+  write(join(lonely, "tools", "package.json"), "{}");
+  assert.deepEqual(await auditNpmProjects(lonely), [{ path: "tools", skipped: "no package-lock.json (npm audit needs one)" }]);
+});
+
+test("the shared skip list covers build output and virtualenvs, and an unreadable folder does not fail the walk", (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "package-lock.json"), "{}");
+  for (const skipped of [".next", "coverage", ".terragrunt-cache", ".venv", "venv", "__pycache__", "build"]) write(join(dir, skipped, "package-lock.json"), "{}");
+  assert.equal(findLockfileDirs(dir).length, 1);
+  assert.equal(findLockfileDirs(join(dir, "missing")).length, 0, "a folder that cannot be read yields nothing instead of throwing");
+});
+
+test("a nested lockfile whose audit endpoint stays down falls back to its lockfile versions", async (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "web", "package.json"), "{}");
+  write(join(dir, "web", "package-lock.json"), JSON.stringify(LOCK));
+  const [result] = await auditNpmProjects(dir, { exec: () => ({ stdout: ENDPOINT_DOWN }), sleep: noSleep });
+  assert.deepEqual([result.path, result.source], ["web", "lockfile"]);
+  assert.ok(result.packages.length);
+});
+
+test("pins are found at any depth, and a nested .git folder's Dockerfiles are another repo's", (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "a", "b", "c", "d", "Dockerfile"), "FROM node:22.11-alpine\n");
+  write(join(dir, "vendor", "sub", "Dockerfile"), "FROM node:18\n");
+  write(join(dir, "vendor", "sub", ".git"), "gitdir: elsewhere");
+  assert.deepEqual(findPins(dir).map((p) => p.file), ["a/b/c/d/Dockerfile"]);
 });
