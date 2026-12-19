@@ -3,10 +3,10 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-// Build output, caches and deploy bundles, then test data: a fixture's Dockerfile or package.json is
+// Vendored dependencies, build output, caches and deploy bundles, then test data: a fixture's Dockerfile or package.json is
 // planted on purpose and is not something the repo runs. An evals folder is walked: it may hold a real runner.
 export const SKIP_DIRS = new Set([
-  "node_modules", ".git", "bin", "obj", "dist", "build", "out", ".next", ".nuxt", ".output", ".svelte-kit",
+  "node_modules", "bower_components", "jspm_packages", "vendor", "Pods", "target", ".gradle", ".terraform", ".git", "bin", "obj", "dist", "build", "out", ".next", ".nuxt", ".output", ".svelte-kit",
   ".turbo", ".cache", ".yarn", ".vercel", ".netlify", ".aws-sam", ".serverless", "coverage",
   ".terragrunt-cache", ".venv", "venv", "__pycache__",
   "fixtures", "__fixtures__", "testdata",

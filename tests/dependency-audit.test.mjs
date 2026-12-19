@@ -434,7 +434,7 @@ test("a project's own audit error keeps the retries for the next ones", async (t
 test("fixtures and build or deploy output are not walked", (t) => {
   const dir = freshDir(t);
   write(join(dir, "Dockerfile"), "FROM node:22.11-alpine\n");
-  for (const skipped of ["tests/fixtures/app", "src/__fixtures__/api", ".aws-sam/build/Fn", ".vercel/output/fn"]) write(join(dir, skipped, "Dockerfile"), "FROM node:latest\n");
+  for (const skipped of ["tests/fixtures/app", "src/__fixtures__/api", ".aws-sam/build/Fn", ".vercel/output/fn", "vendor/acme/tool", ".terraform/modules/x"]) write(join(dir, skipped, "Dockerfile"), "FROM node:latest\n");
   assert.deepEqual(findPins(dir).map((p) => p.file), ["Dockerfile"]);
 });
 
@@ -460,11 +460,11 @@ test("an unlocked npm workspace root leaves a project its globs don't match list
 
 test("a success after the endpoint was down gives the next projects their retries back", async (t) => {
   const dir = freshDir(t);
-  for (const app of ["a", "b", "c"]) {
+  for (const app of ["a", "b", "c", "d", "e"]) {
     write(join(dir, app, "package.json"), WITH_DEPS);
-    write(join(dir, app, "package-lock.json"), JSON.stringify(LOCK));
+    if (app !== "d") write(join(dir, app, "package-lock.json"), JSON.stringify(LOCK));
   }
-  const calls = { a: 0, b: 0, c: 0 };
+  const calls = { a: 0, b: 0, c: 0, d: 0, e: 0 };
   const exec = (cwd) => {
     const app = cwd.slice(-1);
     calls[app]++;
@@ -473,6 +473,7 @@ test("a success after the endpoint was down gives the next projects their retrie
   await auditNpmProjects(dir, { exec, sleep: noSleep });
   assert.equal(calls.a, 3);
   assert.equal(calls.c, 3);
+  assert.equal(calls.e, 1, "a skipped project in between is no success");
 });
 
 test("an evals folder with its own lock is audited", (t) => {

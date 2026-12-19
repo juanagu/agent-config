@@ -94,7 +94,8 @@ export async function auditNpmProjects(root, options = {}) {
     const path = relative(root, dir).replace(/\\/g, "/") || ".";
     try {
       const result = await auditNpm(dir, current);
-      current = result.endpointDown ? { ...options, attempts: 1 } : result.source === "lockfile" ? current : options;
+      if (result.endpointDown) current = { ...options, attempts: 1 };
+      else if (result.source === "npm audit") current = options;
       results.push({ path, ...result });
     } catch (error) {
       results.push({ path, error: `npm audit failed: ${error.message}` });
