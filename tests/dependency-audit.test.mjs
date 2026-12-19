@@ -380,9 +380,10 @@ test("pins are found at any depth, and a nested .git folder's Dockerfiles are an
   assert.deepEqual(findPins(dir).map((p) => p.file), ["a/b/c/d/Dockerfile"]);
 });
 
-test("a yarn or pnpm workspace with no package-lock is one skipped entry, not one per package", async (t) => {
+test("a pnpm workspace is one skipped entry, not one per package", async (t) => {
   const dir = freshDir(t);
-  write(join(dir, "package.json"), JSON.stringify({ workspaces: ["packages/*"], devDependencies: { x: "1.0.0" } }));
+  write(join(dir, "package.json"), JSON.stringify({ name: "mono", private: true }));
+  write(join(dir, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
   write(join(dir, "pnpm-lock.yaml"), "");
   for (const member of ["packages/a", "packages/b", "packages/c"]) write(join(dir, member, "package.json"), WITH_DEPS);
   assert.deepEqual(await auditNpmProjects(dir), [{ path: ".", skipped: "no package-lock.json (npm audit needs one)" }]);
@@ -411,4 +412,28 @@ test("once the endpoint is down for one project, the next ones try once instead 
   const results = await auditNpmProjects(dir, { exec, sleep: noSleep });
   assert.deepEqual(results.map((r) => r.source), ["lockfile", "lockfile", "lockfile"]);
   assert.equal(calls, 3 + 1 + 1);
+});
+
+test("a project's own audit error keeps the retries for the next ones", async (t) => {
+  const dir = freshDir(t);
+  for (const app of ["a", "b"]) {
+    write(join(dir, app, "package.json"), WITH_DEPS);
+    write(join(dir, app, "package-lock.json"), JSON.stringify(LOCK));
+  }
+  const NO_AUDIT = JSON.stringify({ error: { code: "ENOAUDIT", summary: "no audit for this registry" } });
+  const calls = { a: 0, b: 0 };
+  const exec = (cwd) => {
+    const app = cwd.endsWith("a") ? "a" : "b";
+    calls[app]++;
+    return { stdout: app === "a" ? NO_AUDIT : ENDPOINT_DOWN };
+  };
+  await auditNpmProjects(dir, { exec, sleep: noSleep });
+  assert.deepEqual(calls, { a: 1, b: 3 });
+});
+
+test("fixtures, evals and build or deploy output are not walked", (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "Dockerfile"), "FROM node:22.11-alpine\n");
+  for (const skipped of ["tests/fixtures/app", "agents/evals/files/api", ".aws-sam/build/Fn", ".vercel/output/fn"]) write(join(dir, skipped, "Dockerfile"), "FROM node:latest\n");
+  assert.deepEqual(findPins(dir).map((p) => p.file), ["Dockerfile"]);
 });

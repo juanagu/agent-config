@@ -109,7 +109,9 @@ export async function auditNpm(dir, options = {}) {
   if (!lock) return { skipped: "no package-lock.json (npm audit needs one)" };
   const prod = await runNpmAudit(dir, { ...options, omitDev: true });
   if (!prod.report) {
-    return { source: "lockfile", error: `npm audit failed after ${plural(prod.attempts)}: ${prod.error}`, packages: lockfileVersions(lock) };
+    const fallback = { source: "lockfile", error: `npm audit failed after ${plural(prod.attempts)}: ${prod.error}`, packages: lockfileVersions(lock) };
+    // A transient failure that used up its retries says the endpoint is down, not that this project is broken.
+    return prod.retry ? { ...fallback, endpointDown: true } : fallback;
   }
   const prodNames = new Set(Object.keys(prod.report.vulnerabilities ?? {}));
   const all = await runNpmAudit(dir, { ...options, omitDev: false });

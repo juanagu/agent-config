@@ -25,6 +25,11 @@ function globMatches(glob, relPath) {
   return new RegExp(`^${pattern}$`).test(relPath);
 }
 
+// yarn and pnpm keep their own lock and workspace files: such a root is one entry for its whole tree, which
+// npm audit can't check and reports as skipped.
+const OTHER_MANAGERS = ["pnpm-workspace.yaml", "pnpm-lock.yaml", "yarn.lock"];
+const otherManager = (dir) => OTHER_MANAGERS.some((name) => existsSync(join(dir, name)));
+
 // A package.json with nothing to install (an ESM `{"type":"module"}` marker, a fixture) has nothing to
 // audit. One that doesn't parse is listed, so it shows up as unchecked rather than vanishing.
 const DEPENDENCY_KEYS = ["dependencies", "devDependencies", "optionalDependencies"];
@@ -47,6 +52,7 @@ function workspaceGlobs(dir) {
 // An ancestor (a locked folder or a workspace root) covers a nested package.json when its lock has a
 // `packages["<relpath>"]` entry for it or its `workspaces` globs match it.
 function covers(ancestor, dir) {
+  if (ancestor.wholeTree) return true;
   const relPath = toPosix(relative(ancestor.dir, dir));
   if (relPath in ancestor.packages) return true;
   const globs = workspaceGlobs(ancestor.dir);
@@ -60,9 +66,10 @@ export function findNpmDirs(root) {
     const lockPath = join(dir, "package-lock.json");
     const locked = existsSync(lockPath);
     const covered = ancestors.some((ancestor) => covers(ancestor, dir));
-    if (locked || (!covered && declaresDependencies(dir))) found.push(dir);
-    const root = locked || workspaceGlobs(dir).length > 0;
-    const next = root ? [...ancestors, { dir, packages: locked ? (readJson(lockPath).packages ?? {}) : {} }] : ancestors;
+    const managed = !locked && !covered && otherManager(dir) && existsSync(join(dir, "package.json"));
+    if (locked || managed || (!covered && declaresDependencies(dir))) found.push(dir);
+    const root = locked || managed || workspaceGlobs(dir).length > 0;
+    const next = root ? [...ancestors, { dir, wholeTree: managed, packages: locked ? (readJson(lockPath).packages ?? {}) : {} }] : ancestors;
     for (const entry of readEntries(dir)) {
       if (isWalkable(dir, entry)) visit(join(dir, entry.name), next);
     }
@@ -83,7 +90,7 @@ export async function auditNpmProjects(root, options = {}) {
     const path = relative(root, dir).replace(/\\/g, "/") || ".";
     try {
       const result = await auditNpm(dir, current);
-      if (result.source === "lockfile") current = { ...options, attempts: 1 };
+      if (result.endpointDown) current = { ...options, attempts: 1 };
       results.push({ path, ...result });
     } catch (error) {
       results.push({ path, error: `npm audit failed: ${error.message}` });

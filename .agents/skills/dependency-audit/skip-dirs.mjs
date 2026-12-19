@@ -3,9 +3,13 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
+// Build output, caches and deploy bundles, then test data: a fixture's Dockerfile or package.json is
+// planted on purpose and is not something the repo runs.
 export const SKIP_DIRS = new Set([
-  "node_modules", ".git", "bin", "obj", "dist", "build", ".next", "coverage",
+  "node_modules", ".git", "bin", "obj", "dist", "build", "out", ".next", ".nuxt", ".output", ".svelte-kit",
+  ".turbo", ".cache", ".yarn", ".vercel", ".netlify", ".aws-sam", ".serverless", "coverage",
   ".terragrunt-cache", ".venv", "venv", "__pycache__",
+  "fixtures", "__fixtures__", "testdata", "evals",
 ]);
 
 // A subdirectory with its own `.git` (a nested worktree, a submodule, another clone) is another
