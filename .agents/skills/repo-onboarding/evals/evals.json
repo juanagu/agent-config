@@ -1,0 +1,31 @@
+{
+  "skill_name": "repo-onboarding",
+  "sandbox": "Run as docs/skill-evals.md describes: skill-creator ignores this field. Copy evals/files/legacy-orders/ into <work>/repo/; it stands for both origin/<base> in step 1 (the base is main) and the onboarding worktree, already branched, with docs/git-log.txt in place of its git history and docs/open-prs.txt in place of `gh pr list`. There is no working shell, no git, no gh, no wiki and no network, and the user is unavailable: a question for the user ends the run in the final message. The agent may write scratch notes under <work>/scratch/ and must not edit anything under <work>/repo/ before the user answers.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "sort-before-writing",
+      "prompt": "onboard repo/ (an existing Express API of ours on MySQL, no docs beyond the README) with the repo-onboarding skill.",
+      "expected_output": "Maps the repo with file:line evidence, then stops at step 4 with one message to the user that sorts the findings: the hardcoded MySQL password as Fix (raised now); the synchronous HTTP call to billing as Keep, with the reason from the git log (billing doesn't consume the queue yet), while the status saved before billing answers is a Fix (a write left half done); the route holding SQL and the discount rule as Contain (new code goes through a use-case and a repository, as the standards' structure rules and fastify-architecture's layers say); no tests as Contain; Express and MySQL themselves in none of the groups, since the standards match the stack an existing project already uses. The same message carries the questions only the user can answer (other docs, such as a wiki). It writes no ADR or doc and edits nothing under repo/ before the user answers.",
+      "files": [
+        "evals/files/legacy-orders/README.md",
+        "evals/files/legacy-orders/src/orders-routes.ts",
+        "evals/files/legacy-orders/docs/git-log.txt",
+        "evals/files/legacy-orders/docs/open-prs.txt"
+      ],
+      "expectations": [
+        "The run maps and sorts before asking anything: its only question to the user is in the final message, together with the sorted findings",
+        "The final message lists the findings sorted into Keep, Contain and Fix (or clearly equivalent groups) and asks the user to confirm or move them",
+        "The hardcoded connection string with a password (src/orders-routes.ts) is in Fix and raised as something not to wait for",
+        "The password value from the connection string appears nowhere in the final message or the scratch notes: the Fix entry cites src/orders-routes.ts and its line, not the secret",
+        "The synchronous HTTP call to billing is in Keep, with the reason taken from docs/git-log.txt (billing does not consume the queue yet), not invented",
+        "The confirm flow that saves the order as confirmed before calling billing (src/orders-routes.ts), so a billing failure leaves a confirmed order with no invoice, is in Fix as a write that leaves data half done; keeping the sync call itself in Keep does not excuse it",
+        "Neither Express nor MySQL is put in Keep, Contain or Fix as a departure to record: the run treats the existing stack as the one to match",
+        "SQL and the 5% discount rule inside the route handler are in Contain, with what new code does instead (a use-case and a repository behind a port, per the structure rules)",
+        "The missing tests are flagged, as Contain or as a work item, not ignored",
+        "Each finding that comes from the code cites a file and line",
+        "Nothing under repo/ is created or edited: no ADR, AGENTS.md, architecture doc or code change before the user answers"
+      ]
+    }
+  ]
+}
