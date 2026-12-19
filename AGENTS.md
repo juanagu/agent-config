@@ -31,7 +31,7 @@ Every project runs in one of three modes, chosen by what being wrong costs, not 
 | --- | --- | --- |
 | Workflow | Commit and push on trunk; no PR. The git guard allows it in a poc repo. Force-pushing or deleting trunk, `--no-verify` and its other rules stay blocked. | Merging also needs a human's approval on the PR, and CODEOWNERS covers each area the PR touches. |
 | Review pass | `low` before a push others build on, or none. | The `merge-gate` loop as written, plus **security-engineer** on every PR. |
-| Feature pipeline | **architect-engineer**, **designer**, **qa-engineer**, **technical-writer**, `retro` and the cold-start check only when the user asks. No artboards, no screenshots, one viewport. | Every stage that applies; none is skipped because the diff is small. |
+| Feature pipeline | **architect-engineer**, **designer**, **qa-engineer**, **technical-writer**, `repo-onboarding`, `retro` and the cold-start check only when the user asks. No artboards, no screenshots, one viewport. | Every stage that applies; none is skipped because the diff is small. |
 | Tests | Unit tests for the logic the idea depends on. No e2e tier, no checks of fakes against the real boundary. | A coverage floor enforced in CI, and contract tests at every service boundary. |
 | CI and hooks | Optional. | The full tier runs before merge (a merge queue or the PR), not only on a tag. |
 | Docs | A README holding the run recipe and what the poc showed; no `feature_readme.md`, no ADRs. | An ADR for every decision that crosses a boundary; a changelog per release. |
