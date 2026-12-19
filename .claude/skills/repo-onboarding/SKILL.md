@@ -7,7 +7,7 @@ description: "Documents an existing (brownfield) repo once and sets the bar for 
 
 The standards write docs when something new happens: an ADR when a session decides, a `feature_readme.md` with a new feature. A repo that predates them has its decisions written nowhere, so an agent reads "there's no BFF" as a mistake to fix, and the next person spends an hour learning how to run it. And a repo that predates the standards usually breaks some of them, so an agent that matches the surrounding code copies those practices into new code. This skill writes down what the repo is, once, and draws the line between what new code keeps and what it stops copying. It changes no code: it documents, and turns the rest into issues.
 
-Run it from the main session: step 4 is where the user answers, and steps 5 and 6 dispatch agents.
+Run it from the main session: step 4 is where the user answers, and steps 5 and 6 dispatch agents. In a poc it runs only when the user asks (no ADRs, no structure lint and no cold start there, `AGENTS.md`, Modes), or when the poc is graduating.
 
 ## Steps
 
