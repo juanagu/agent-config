@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { auditRepoSafely, guarded, parseArgs, resolveDirs, siblingRepos } from "../.agents/skills/dependency-audit/audit.mjs";
 import { dependabotAlerts, repoSlug } from "../.agents/skills/dependency-audit/dependabot.mjs";
 import { evaluatePin, latestSecurity } from "../.agents/skills/dependency-audit/node-runtime.mjs";
@@ -431,9 +431,28 @@ test("a project's own audit error keeps the retries for the next ones", async (t
   assert.deepEqual(calls, { a: 1, b: 3 });
 });
 
-test("fixtures, evals and build or deploy output are not walked", (t) => {
+test("fixtures and build or deploy output are not walked", (t) => {
   const dir = freshDir(t);
   write(join(dir, "Dockerfile"), "FROM node:22.11-alpine\n");
-  for (const skipped of ["tests/fixtures/app", "agents/evals/files/api", ".aws-sam/build/Fn", ".vercel/output/fn"]) write(join(dir, skipped, "Dockerfile"), "FROM node:latest\n");
+  for (const skipped of ["tests/fixtures/app", "src/__fixtures__/api", ".aws-sam/build/Fn", ".vercel/output/fn"]) write(join(dir, skipped, "Dockerfile"), "FROM node:latest\n");
   assert.deepEqual(findPins(dir).map((p) => p.file), ["Dockerfile"]);
+});
+
+test("an npm workspace root with no lock, or a bun one, is one skipped entry", async (t) => {
+  for (const [lockName, manifest] of [[null, { private: true, workspaces: ["packages/*"] }], ["bun.lock", { private: true, workspaces: ["packages/*"] }]]) {
+    const dir = freshDir(t);
+    write(join(dir, "package.json"), JSON.stringify(manifest));
+    if (lockName) write(join(dir, lockName), "");
+    write(join(dir, "packages", "api", "package.json"), WITH_DEPS);
+    const results = await auditNpmProjects(dir, { exec: () => ({ stdout: "{}" }), sleep: noSleep });
+    assert.deepEqual(results.map((r) => r.path), ["."]);
+    assert.ok(results[0].skipped);
+  }
+});
+
+test("an evals folder with its own lock is audited", (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "evals", "package.json"), WITH_DEPS);
+  write(join(dir, "evals", "package-lock.json"), JSON.stringify(LOCK));
+  assert.deepEqual(findLockfileDirs(dir).map((d) => relative(dir, d)), ["evals"]);
 });
