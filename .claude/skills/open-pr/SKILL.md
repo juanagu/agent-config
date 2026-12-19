@@ -41,6 +41,13 @@ Use conventional-commit-style semantics for the title (`type(scope): summary`, m
 ## Changes
 <bullet list of the concrete changes, grouped by area/feature if it spans more than one>
 
+## Acceptance criteria
+| Criterion | Evidence | Result |
+| --- | --- | --- |
+| <from the linked issue, shortened> | <the test, screenshot or manual step that shows it> | <met / not met / deferred to #n> |
+
+Not asked for: <what the diff adds that no criterion asks for, with why; "nothing" when there is none>
+
 ## Testing
 <how this was verified: tests added/run, manual verification steps, screenshots/GIFs for UI changes; the review passes run, with their level, and the findings deferred to issues>
 
@@ -50,6 +57,8 @@ Use conventional-commit-style semantics for the title (`type(scope): summary`, m
 ## Related
 <issue links, e.g. "Closes #123", or omit if none>
 ```
+
+**One row per acceptance criterion** of the linked issue, none left out: a criterion nobody checked is `not met` with the reason, never missing from the table. The evidence is something a reviewer can open or run (a test's name, a screenshot, the steps), not "implemented". Then read the diff the other way and list the behaviour no criterion asked for. Drop the section only when the work has no criteria (a chore, a docs change), and never invent criteria to fill it: when a feature has none, say so and tell the user.
 
 Pull the actual summary/changes from `git log main..HEAD` and `git diff main...HEAD`, not from memory of the conversation — the diff is the source of truth for what's actually in the PR.
 

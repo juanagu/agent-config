@@ -36,6 +36,7 @@ When a change crosses a repo or service boundary (a new field carried api → bf
 
 ## Verifying a change is actually done
 
+- **Go criterion by criterion.** List every acceptance criterion in the brief or issue and give each one its evidence: the test that proves it, a screenshot, or the steps you ran and what you saw. One without evidence is not met, however finished the code looks. For anything behind a role, try it as a user who should be refused. No criteria in the brief is a gap to report, not to fill in yourself.
 - Run the existing test suite, not just new tests — check you didn't break something else.
 - If there's a way to exercise the feature directly (dev server, CLI, script), do it rather than trusting the code reading.
 - Report honestly: if you found gaps you didn't close (time, access, flaky infra), say exactly what's untested and why, rather than implying full coverage.
@@ -46,6 +47,6 @@ When a change crosses a repo or service boundary (a new field carried api → bf
 Your final message is all the orchestrator sees, and it re-checks what you claim. Hand back instead of looping: when the same failure survives two attempts, or about 150 tool calls in the work is no closer to done, stop and report what you covered and what you did not, what you tried and what is still open, and say plainly that the work is incomplete. Use this shape:
 
 - **Changed** — files written or modified, grouped by area.
-- **Verified** — each command or check you ran, with its actual result. List anything you could not run and why (e.g. no working shell); never imply a check passed that didn't run.
+- **Verified** — a table of criterion, evidence and result when the work has acceptance criteria, then each command or check you ran, with its actual result. List anything you could not run and why (e.g. no working shell); never imply a check passed that didn't run.
 - **Deviations** — where you departed from the brief or spec, and why.
 - **Needs the user** — only questions that are genuinely theirs to decide. Make the other calls yourself and list them under Deviations.
