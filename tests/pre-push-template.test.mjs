@@ -174,6 +174,34 @@ pushTest("a stale feature map fails the push, even when only CI-ignored paths ch
   assert.match(fresh.stdout, /only files CI ignores changed/);
 });
 
+// So are the docs: an edit to a doc alone can leave it listing code that is gone.
+const docsCheckScript = readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), "templates", "docs-check.mjs"), "utf8");
+
+pushTest("a doc listing code that is gone fails the push, and one that may be stale only warns", { headFile: "docs/a.md", templateEdit: ignoreDocs }, ({ dir, ran }) => {
+  mkdirSync(join(dir, "scripts"));
+  writeFileSync(join(dir, "scripts", "feature-map.mjs"), featureMapScript);
+  writeFileSync(join(dir, "scripts", "docs-check.mjs"), docsCheckScript);
+  const commitDoc = (path, message) => {
+    writeFileSync(join(dir, "docs", "a.md"), `---\ncode:\n  - ${path}\n---\n# A\n`);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", message);
+    return `refs/heads/f ${git(dir, "rev-parse", "HEAD")} refs/heads/f ${ZERO}`;
+  };
+  const gone = push(dir, [commitDoc("gone.txt", "gone")]);
+  assert.equal(gone.status, 1, gone.stdout);
+  assert.match(gone.stderr, /FAILED at the docs check/);
+  assert.equal(ran(), false);
+
+  commitDoc("package.json", "fixed");
+  git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+  writeFileSync(join(dir, "package.json"), readFileSync(join(dir, "package.json"), "utf8") + "\n");
+  git(dir, "commit", "-qam", "code");
+  const stale = push(dir, [`refs/heads/f ${git(dir, "rev-parse", "HEAD")} refs/heads/f ${ZERO}`]);
+  assert.equal(stale.status, 0, stale.stderr);
+  assert.match(stale.stderr, /docs\/a\.md may be out of date; this branch changed package\.json/);
+  assert.equal(ran(), true);
+});
+
 test("a relative PRODUCER_DIR is found from the main clone and from a worktree elsewhere", { skip: sh ? false : "sh not available" }, () => {
   const root = mkdtempSync(join(tmpdir(), "pre-push-producer-"));
   try {

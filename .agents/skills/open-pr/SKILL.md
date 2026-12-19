@@ -23,6 +23,7 @@ Create a pull request that fits this user's trunk-based development model (see `
 ### 2. Run local checks before pushing
 - Run this project's lint/type-check/test commands if they exist (check `package.json` scripts, or the project's README, `AGENTS.md` or `CLAUDE.md` for the actual commands).
 - Where the project has a Playwright suite, run `test:e2e:smoke` plus the specs that cover the changed code: every spec file under the same feature folder as a changed file, and every spec whose name shares a changed file's route or feature (`tests/e2e/<feature>*.spec.ts`). The PR's CI runs only the smoke set, so this is the only time the rest runs before release.
+- Where the repo has `scripts/docs-check.mjs`, run it on the committed branch (`--base origin/<base>` when the base isn't the default branch). An error is fixed before the push. For each warning, read the doc or diagram against the diff: update it, or, when it is still right, keep the one-line reason for step 4. A change to a flow, a data model or a service boundary that no doc covers gets one, or a line saying why not.
 - If checks fail, fix them or stop and tell the user — don't open a PR on a known-broken branch.
 - For non-trivial changes, run the `clean-code` skill or invoke `qa-engineer`/relevant agent per this repo's pipeline before considering the branch ready, if that hasn't already happened earlier in the task.
 
@@ -40,6 +41,10 @@ Use conventional-commit-style semantics for the title (`type(scope): summary`, m
 
 ## Changes
 <bullet list of the concrete changes, grouped by area/feature if it spans more than one>
+
+## Design and docs
+<what changes in a flow, a contract, the data model or a service boundary, with a link to the doc or diagram that shows it; "no design changes" when there are none>
+<docs that docs-check warned about and are still right, with why; drop the line when there are none>
 
 ## Acceptance criteria
 | Criterion | Evidence | Result |
