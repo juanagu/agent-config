@@ -113,6 +113,8 @@ describe("wrangler d1 on a protected database's remote", () => {
     blocked("wrangler d1 migrations $F acme-prod");
     blocked("wrangler d1 migrations list $F acme-prod");
     blocked("wrangler d1 time-travel info $F acme-prod");
+    blocked("wrangler d1 migrations $F $DB");
+    allowed("wrangler d1 migrations apply $DB --local");
     allowed("wrangler d1 execute $F other-db --command x");
     allowed("wrangler d1 execute $F DB --env staging --command x");
     allowed("wrangler d1 execute $DB --local --command x");

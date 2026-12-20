@@ -49,6 +49,7 @@ import {
   toNativePath,
   tokens,
   holdsEscape,
+  holdsUndecoded,
 } from "./shell-parse.mjs";
 
 const WRITES_COMMITS = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am"]);
@@ -382,6 +383,11 @@ export function unknownShellReadings(platform = process.platform) {
   return platform === "win32" ? ["bash", "powershell"] : ["bash"];
 }
 
+// A subcommand or flag with a `$'…'` backslash the guard could not decode could be any git command: refused.
+// A message or value holding one is not compared by any rule, so it stays allowed.
+const UNREADABLE_REASON = "A git subcommand or flag holds a $'…' escape this guard cannot decode, so it cannot tell what runs. Write the word plainly.";
+const unreadableCall = ({ sub, rest }) => [sub ?? "", ...rest.filter((a) => a.startsWith("-"))].some(holdsUndecoded);
+
 function checkAs(command, cwd, shell) {
   const config = readConfig();
   const environment = environmentReason(command, loadEnvironmentRules(config), shell);
@@ -396,6 +402,7 @@ function checkAs(command, cwd, shell) {
     if (moveDirectory(dirs, toks)) continue;
     const parsed = parseGit(toks) ?? parseGh(toks);
     if (!parsed) continue;
+    if (unreadableCall(parsed)) return UNREADABLE_REASON;
     const repoDir = parsed.dirOverride ? path.resolve(dirs.current, toNativePath(parsed.dirOverride)) : dirs.current;
     const reason = checkGit(parsed, repoDir, state);
     if (reason) return reason;

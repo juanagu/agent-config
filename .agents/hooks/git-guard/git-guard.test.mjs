@@ -295,6 +295,31 @@ describe("quoting and escaping forms that hide a command or trunk", () => {
     blocked("git push -f origin $'ma\\'in'", plainRepo);
     blocked("git push -f origin $'ma\\\\in'", plainRepo);
   });
+  it("decodes the full ANSI-C escape set in $'...' words", () => {
+    blocked("git $'pu\\x73h' --force origin main", plainRepo);
+    blocked("git $'\\160ush' --force origin main", plainRepo);
+    blocked("git $'pu\\u0073h' --force origin main", plainRepo);
+    blocked("git $'pu\\U00000073h' --force origin main", plainRepo);
+    blocked("git push $'--for\\x63e' origin main", plainRepo);
+    blocked("git push --force origin $'ma\\x69n'", plainRepo);
+    blocked("git push --force origin $'m\\141in'", plainRepo);
+  });
+  it("refuses a subcommand or flag with an undecodable $'...' escape, not a message", () => {
+    blocked("git $'pu\\qsh' --force origin main", plainRepo);
+    blocked("git push $'--for\\qce' origin main", plainRepo);
+    blocked("git push --force origin $'ma\\qin'", plainRepo);
+    allowed("git commit -m $'x\\qy\\tz' --allow-empty", home);
+  });
+  it("ends a $'...' word at an unescaped quote, so a commit message keeps its text", () => {
+    allowed("git commit -m $'it\\'s -n ok' --allow-empty", home);
+    blocked("git commit -m $'it\\'s' -n --allow-empty", home);
+  });
+  it("reads a PowerShell here-string as one literal word", () => {
+    allowed("git commit -m @'\nit's -n ok\n'@ --allow-empty", home, "PowerShell");
+    allowed('git commit -m @"\nit\'s -n ok\n"@ --allow-empty', home, "PowerShell");
+    blocked("git commit -m @'\nit's -n ok\n'@\ngit push --force origin main", plainRepo, "PowerShell");
+    blocked("git commit -m @'\nmsg\n'@ -n --allow-empty", home, "PowerShell");
+  });
   it("does not let the PID before a quote open an ANSI-C string", () => {
     blocked("echo $$'\\'; git push --force origin main", plainRepo);
     blocked("echo $$$'a'; git push --force origin main", plainRepo);

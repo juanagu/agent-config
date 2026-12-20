@@ -152,9 +152,9 @@ function wranglerReason(raws, start, rules, processEnv, lineMentionsEnv) {
   const named = matchedDatabase(rules, d1.slice(1), environments);
   // A word that is only an expansion (`$FLAGS`) could be `--remote`: before d1, after the database, or in the
   // database slot itself when another word names the protected database (`execute $F acme-prod`).
-  const slot = d1.slice(1, head + 1);
-  const wild = [...words.slice(0, at), ...after, ...(named ? slot : [])].some(isExpansion);
   const expanded = database !== undefined && EXPANDED.test(database);
+  const slot = named ? d1.slice(1, head + 1) : expanded ? d1.slice(1, head) : [];
+  const wild = [...words.slice(0, at), ...after, ...slot].some(isExpansion);
   if (!named && !expanded) return null;
   if (!reachesRemote(sub, flags, wild)) return null;
   const target = named ? `${named}, a protected database (listed in ${CONFIG_HINT}),` : "a database the shell expands at run time, which may be protected,";

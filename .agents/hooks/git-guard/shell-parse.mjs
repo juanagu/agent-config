@@ -2,6 +2,9 @@
 // following directory changes, and reading flags. Nothing here knows git.
 import { homedir } from "node:os";
 import path from "node:path";
+import { ANSI_C, hereStringEnd, startsToken } from "./shell-words.mjs";
+
+export { holdsEscape, holdsUndecoded, tokens } from "./shell-words.mjs";
 
 const CD_COMMANDS = new Set(["cd", "pushd", "Push-Location", "Set-Location", "sl", "chdir"]);
 const PUSH_COMMANDS = new Set(["pushd", "Push-Location"]);
@@ -41,24 +44,6 @@ function heredocEnd(command, from, delimiter, indented) {
   const found = closing.exec(command);
   return found ? found.index + found[0].length : command.length;
 }
-
-const ANSI_C = "$'";
-const HERE_STRING = /^@(['"])[ \t]*\r?\n/;
-
-// Where a PowerShell here-string opening at `from` (`@'`, `@"` and a line break) ends: after the closing
-// `'@` or `"@` that starts a line, or the command's end when it never closes. Returns -1 when none opens.
-function hereStringEnd(command, from) {
-  const opener = command.slice(from).match(HERE_STRING);
-  if (!opener) return -1;
-  const closing = new RegExp(`\\n${opener[1]}@`, "g");
-  closing.lastIndex = from + opener[0].length - 1;
-  const found = closing.exec(command);
-  return found ? found.index + found[0].length : command.length;
-}
-
-// A here-string opens only where a PowerShell token starts; `x@'` is a word that ends in `@'`.
-const HERE_STRING_PREDECESSOR = /[\s=(,;|]/;
-const startsToken = (command, i) => i === 0 || HERE_STRING_PREDECESSOR.test(command[i - 1]);
 
 // The scanner's state. `unquoted` is the segment with every `<` inside quotes blanked, so only a heredoc
 // opener the shell sees is found; `dollarAt` is where the last `$` that did not complete a `$$` pair sat, so
@@ -155,84 +140,6 @@ export function splitSegments(command, shell = "bash") {
   s.segments.push(s.current);
   return s.segments.map((seg) => seg.trim()).filter(Boolean);
 }
-
-// Where a quote opened at `from` closes, skipping escaped characters (bash's backslash, PowerShell's
-// backtick; a PowerShell backslash is a path separator), or -1 when it never does.
-function closingQuote(segment, from, quote, mark) {
-  for (let j = from + 1; j < segment.length; j++) {
-    if (segment[j] === quote) return j;
-    if (segment[j] === mark && quote !== "'") j++;
-  }
-  return -1;
-}
-
-const BASH_DOUBLE_ESCAPES = new Set(['"', "\\", "$", "`"]);
-
-// What the shell makes of a quoted body: single quotes are literal, double quotes drop the escape mark
-// before the characters it can escape (PowerShell: any), and `$'…'` decodes `\'` and `\\`.
-function unescapeBody(body, kind, powershell) {
-  if (kind === "'") return body;
-  const mark = powershell ? "`" : "\\";
-  const allowed = kind === ANSI_C ? new Set(["'", "\\"]) : BASH_DOUBLE_ESCAPES;
-  let out = "";
-  for (let j = 0; j < body.length; j++) {
-    const escapes = body[j] === mark && j + 1 < body.length && (powershell || allowed.has(body[j + 1]));
-    out += escapes ? body[++j] : body[j];
-  }
-  return out;
-}
-
-// The quoted word opening at `i` (a `$` before the quote is dropped in bash), or null when the quote has no
-// partner and stays in the word.
-function readQuoted(segment, i, powershell) {
-  const dollar = !powershell && segment[i] === "$" && /['"]/.test(segment[i + 1] ?? "");
-  const open = dollar ? i + 1 : i;
-  const quote = segment[open];
-  if (quote !== '"' && quote !== "'") return null;
-  const close = closingQuote(segment, open, quote, powershell ? "`" : "\\");
-  if (close < 0) return null;
-  const kind = dollar && quote === "'" ? ANSI_C : quote;
-  return { text: unescapeBody(segment.slice(open + 1, close), kind, powershell), next: close + 1 };
-}
-
-// Splits a segment into words as the shell would: whitespace separates outside quotes; a quote pair anywhere
-// in a word is removed (`m''ain` is `main`); outside single quotes a bash backslash or PowerShell backtick
-// is an escape and goes, keeping the next character literal (`pu\sh` is `push`). A quote with no partner
-// stays in the word, and a PowerShell backslash stays, since a Windows path needs it (see holdsEscape).
-export function tokens(segment, shell = "bash") {
-  const powershell = shell === "powershell";
-  const mark = powershell ? "`" : "\\";
-  const words = [];
-  let word = null;
-  let i = 0;
-  while (i < segment.length) {
-    const ch = segment[i];
-    const quoted = readQuoted(segment, i, powershell);
-    if (quoted) {
-      word = (word ?? "") + quoted.text;
-      i = quoted.next;
-    } else if (!powershell && ch === "$" && segment[i + 1] === "$") {
-      word = (word ?? "") + "$$";
-      i += 2;
-    } else if (ch === mark && i + 1 < segment.length) {
-      word = (word ?? "") + segment[i + 1];
-      i += 2;
-    } else if (/\s/.test(ch)) {
-      if (word !== null) words.push(word);
-      word = null;
-      i++;
-    } else {
-      word = (word ?? "") + ch;
-      i++;
-    }
-  }
-  if (word !== null) words.push(word);
-  return words;
-}
-
-// A word that still holds a quote, backslash or backtick after tokens() could be anything once the shell
-// reads it (`ma\in`), so a branch argument like that is read as trunk.
-export const holdsEscape = (word) => /["'\\`]/.test(word);
 
 // Index of the program after an `rtk` prefix and VAR=value assignments.
 export function skipPrefix(toks) {
