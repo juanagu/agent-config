@@ -22,7 +22,7 @@ It follows `cd`, `pushd`/`popd`, `Set-Location`, `git -C`, compound commands, he
 { "protectedCheckouts": ["C:/Users/me/Projects/my-app", "/home/me/projects/api"] }
 ```
 
-in `~/.config/agent-config/git-guard.json`. `GIT_GUARD_CONFIG` overrides the path; `~/.claude/git-guard.json` is read when the new file is absent, for people coming from claude-code-config. The file is per machine and stays out of git.
+in `~/.config/agent-config/git-guard.json`. `GIT_GUARD_CONFIG` overrides the path; `~/.claude/git-guard.json` is read when the new file is absent, for people coming from claude-code-config. The file is per machine and stays out of git. A listed folder matches by its real path, so a symlink or a wrong-case spelling on macOS finds the same checkout; only on Windows are two spellings that differ in case also read as one. On Linux, `App` and `app` are two checkouts.
 
 ## Protected environments
 

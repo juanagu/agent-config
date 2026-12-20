@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { ADAPTERS } from "./adapters.mjs";
 import { CONFIG_HINT, readConfig } from "./config.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
+import { pathKey } from "./path-key.mjs";
 import {
   hasShortFlag,
   moveDirectory,
@@ -67,21 +68,6 @@ function git(dir, args) {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
   }).trim();
-}
-
-// Never throws: a path realpath can't resolve (missing, or a drive it refuses) keeps its resolved spelling,
-// because a throw here would fail the whole hook open.
-function realOrResolved(resolved) {
-  try {
-    return realpathSync.native(resolved);
-  } catch {
-    return resolved;
-  }
-}
-
-// Real path, so a checkout listed through a symlink (macOS's /var is /private/var) matches git's toplevel.
-function normalize(p) {
-  return realOrResolved(path.resolve(toNativePath(p))).replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
 }
 
 function isRef(dir, name) {
@@ -305,7 +291,7 @@ function headBranch(dir) {
 function locate(dir, state) {
   try {
     const toplevel = git(dir, ["rev-parse", "--show-toplevel"]);
-    const key = normalize(toplevel);
+    const key = pathKey(toplevel);
     const switched = state.branches.has(key);
     const branch = switched ? state.branches.get(key) : headBranch(dir);
     return { toplevel, key, branch };
@@ -364,7 +350,7 @@ function checkGit(parsedGit, dir, state) {
 // cannot fail the environment rule open with it.
 function isServed(state, key) {
   const listed = state.config.protectedCheckouts;
-  state.served ??= Array.isArray(listed) ? listed.map(normalize) : [];
+  state.served ??= Array.isArray(listed) ? listed.map((p) => pathKey(p)) : [];
   return state.served.includes(key);
 }
 
