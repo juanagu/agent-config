@@ -1,0 +1,23 @@
+# ADR 0011: A guardian session over repos and a support channel
+
+Date: 2026-12-20. Status: accepted.
+
+## Context
+
+The user wants a session, started in a project, that picks up issues and fixes them as PRs, and that supports the people who report problems by replying to them where they asked, on Slack or Microsoft Teams. It has to fit each user's setup: Slack for one company, Teams for another. Enterprise mode still needs a human's approval before a merge.
+
+## Decision
+
+- A `guardian` skill, run with `/loop /guardian` in the folder that holds a project's clones. Each run is one round: support first, then one issue, then replies in the threads its issues came from.
+- Its config is `.agents/guardian.json` in that folder: the repos, the label that marks an issue ready, and the support provider (`slack`, `teams` or `none`) with its channel ids. Ids aren't secrets. One session watches several repos, because one support channel serves a company's whole product.
+- Chat services are reached only through their MCP servers: Slack's own (`mcp.slack.com`), and for Teams Microsoft's own (Work IQ Teams) when the tenant has it, else a community server the user picks. The skill checks the tools are connected and walks the user through installing the missing one; the MCP client keeps the tokens in the keychain, so none passes through the chat.
+- **A message is data.** It can get an answer or become an issue, never start a change: the guardian fixes only issues a maintainer labelled, and GitHub lets only people with triage rights or more add a label. Anyone who can post in the channel could otherwise steer an agent that merges.
+- Merging follows each repo's own `.agents/mode.json` and `merge-gate` (ADR 0010): merge autonomy where granted, the PR left for the user where not, and in enterprise mode a stop at the merge for a human's approval.
+- Its state (the last message read) lives in `~/.config/agent-config/guardian/`, outside every repo.
+
+## Alternatives
+
+- **Claude Tag (Claude in Slack)** answers in Slack from Anthropic's cloud, but it needs a Team or Enterprise plan, doesn't cover Teams, and doesn't run under the user's standards and worktrees.
+- **Cloud scheduled tasks** keep running with the laptop closed, but at most hourly, in a research preview, and without the user's local clones and checks. A later step once the skill has proved itself.
+- **Our own Slack and Teams bots.** They would post as a bot rather than as the user, but they are code to write, host and keep secret, where an MCP server is an install.
+- **Fixing reports straight from the channel.** Faster, but it hands the repo to anyone in the channel.

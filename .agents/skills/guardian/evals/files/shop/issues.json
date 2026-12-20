@@ -1,0 +1,7 @@
+{
+  "stands_for": "`gh issue list --state open --json number,title,labels` for each repo.",
+  "shop-api": [
+    { "number": 12, "title": "Refactor discount validation", "labels": [] }
+  ],
+  "shop-web": []
+}
