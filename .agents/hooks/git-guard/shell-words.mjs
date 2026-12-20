@@ -1,0 +1,153 @@
+// The word-reading half of the shell parse: quotes, escapes, `$'…'` strings and PowerShell here-strings
+// turned into the words the shell would pass on. Nothing here knows git.
+
+export const ANSI_C = "$'";
+const HERE_STRING = /^@(['"])[ \t]*\r?\n/;
+
+// Where a PowerShell here-string opening at `from` (`@'`, `@"` and a line break) ends: after the closing
+// `'@` or `"@` that starts a line, or the command's end when it never closes. Returns -1 when none opens.
+export function hereStringEnd(command, from) {
+  const opener = command.slice(from).match(HERE_STRING);
+  if (!opener) return -1;
+  const closing = new RegExp(`\\n${opener[1]}@`, "g");
+  closing.lastIndex = from + opener[0].length - 1;
+  const found = closing.exec(command);
+  return found ? found.index + found[0].length : command.length;
+}
+
+// A here-string opens only where a PowerShell token starts; `x@'` is a word that ends in `@'`.
+const HERE_STRING_PREDECESSOR = /[\s=(,;|]/;
+export const startsToken = (command, i) => i === 0 || HERE_STRING_PREDECESSOR.test(command[i - 1]);
+
+// The here-string at `i` as one literal word, or null when none opens there.
+function readHereString(segment, i) {
+  const end = hereStringEnd(segment, i);
+  if (end < 0) return null;
+  const opener = segment.slice(i).match(HERE_STRING)[0];
+  const close = segment.slice(0, end).endsWith(`\n${opener[1]}@`) ? end - 3 : end;
+  return { text: segment.slice(i + opener.length, Math.max(close, i + opener.length)), next: end };
+}
+
+// Where a quote opened at `from` closes, skipping escaped characters (bash's backslash, PowerShell's
+// backtick; a PowerShell backslash is a path separator), or -1 when it never does. A `$'…'` string
+// skips escapes too, though its closing character is a single quote.
+function closingQuote(segment, from, kind, mark) {
+  const quote = kind === ANSI_C ? "'" : kind;
+  for (let j = from + 1; j < segment.length; j++) {
+    if (segment[j] === quote) return j;
+    if (segment[j] === mark && kind !== "'") j++;
+  }
+  return -1;
+}
+
+const BASH_DOUBLE_ESCAPES = new Set(['"', "\\", "$", "`"]);
+
+// NUL cannot sit in an argument, so it marks a backslash `$'…'` could not decode.
+const UNDECODED = "\0";
+const SIMPLE_ESCAPES = { a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" };
+const NUMERIC_ESCAPES = /^(?:([0-7]{1,3})|x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8}))/;
+
+// One ANSI-C escape at body[j] (the backslash): its text and length, or the marker when bash would keep
+// the backslash (an unknown letter, `\x` with no digits, a trailing backslash).
+function decodeAnsiEscape(body, j) {
+  const next = body[j + 1];
+  if (next === undefined) return { text: UNDECODED, length: 1 };
+  if (next in SIMPLE_ESCAPES) return { text: SIMPLE_ESCAPES[next], length: 2 };
+  if (next === "c" && body[j + 2] !== undefined) return { text: String.fromCharCode(body.charCodeAt(j + 2) & 0x1f), length: 3 };
+  const found = body.slice(j + 1).match(NUMERIC_ESCAPES);
+  if (!found) return { text: UNDECODED, length: 1 };
+  const [digits, octal, hex, small, large] = found;
+  const code = octal ? parseInt(octal, 8) & 0xff : parseInt(hex ?? small ?? large, 16);
+  return { text: code <= 0x10ffff ? String.fromCodePoint(code) : UNDECODED, length: 1 + digits.length };
+}
+
+function decodeAnsiC(body) {
+  let out = "";
+  for (let j = 0; j < body.length; ) {
+    if (body[j] !== "\\") {
+      out += body[j++];
+      continue;
+    }
+    const { text, length } = decodeAnsiEscape(body, j);
+    out += text;
+    j += length;
+  }
+  return out;
+}
+
+// What the shell makes of a quoted body: single quotes are literal, double quotes drop the escape mark
+// before the characters it can escape (PowerShell: any), and `$'…'` decodes bash's ANSI-C escapes.
+function unescapeBody(body, kind, powershell) {
+  if (kind === "'") return body;
+  if (kind === ANSI_C) return decodeAnsiC(body);
+  const mark = powershell ? "`" : "\\";
+  let out = "";
+  for (let j = 0; j < body.length; j++) {
+    const escapes = body[j] === mark && j + 1 < body.length && (powershell || BASH_DOUBLE_ESCAPES.has(body[j + 1]));
+    out += escapes ? body[++j] : body[j];
+  }
+  return out;
+}
+
+// The quoted word opening at `i` (a `$` before the quote is dropped in bash), or null when the quote has no
+// partner and stays in the word.
+function readQuoted(segment, i, powershell) {
+  const dollar = !powershell && segment[i] === "$" && /['"]/.test(segment[i + 1] ?? "");
+  const open = dollar ? i + 1 : i;
+  const quote = segment[open];
+  if (quote !== '"' && quote !== "'") return null;
+  const kind = dollar && quote === "'" ? ANSI_C : quote;
+  const close = closingQuote(segment, open, kind, powershell ? "`" : "\\");
+  if (close < 0) return null;
+  return { text: unescapeBody(segment.slice(open + 1, close), kind, powershell), next: close + 1 };
+}
+
+function readWordPart(segment, i, powershell) {
+  if (powershell && segment[i] === "@" && startsToken(segment, i)) {
+    const here = readHereString(segment, i);
+    if (here) return here;
+  }
+  return readQuoted(segment, i, powershell);
+}
+
+// Splits a segment into words as the shell would: whitespace separates outside quotes; a quote pair anywhere
+// in a word is removed (`m''ain` is `main`); outside single quotes a bash backslash or PowerShell backtick
+// is an escape and goes, keeping the next character literal (`pu\sh` is `push`). A quote with no partner
+// stays in the word, and a PowerShell backslash stays, since a Windows path needs it (see holdsEscape).
+export function tokens(segment, shell = "bash") {
+  const powershell = shell === "powershell";
+  const mark = powershell ? "`" : "\\";
+  const words = [];
+  let word = null;
+  let i = 0;
+  while (i < segment.length) {
+    const ch = segment[i];
+    const part = readWordPart(segment, i, powershell);
+    if (part) {
+      word = (word ?? "") + part.text;
+      i = part.next;
+    } else if (!powershell && ch === "$" && segment[i + 1] === "$") {
+      word = (word ?? "") + "$$";
+      i += 2;
+    } else if (ch === mark && i + 1 < segment.length) {
+      word = (word ?? "") + segment[i + 1];
+      i += 2;
+    } else if (/\s/.test(ch)) {
+      if (word !== null) words.push(word);
+      word = null;
+      i++;
+    } else {
+      word = (word ?? "") + ch;
+      i++;
+    }
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
+
+// A word that still holds a quote, backslash or backtick after tokens() could be anything once the shell
+// reads it (an unmatched quote, an undecodable `$'…'` escape), so a branch argument like that is read as trunk.
+export const holdsEscape = (word) => /["'\\`\0]/.test(word);
+
+// A word with a `$'…'` backslash that was not decoded: where a git rule compares it, it is unreadable.
+export const holdsUndecoded = (word) => word.includes(UNDECODED);

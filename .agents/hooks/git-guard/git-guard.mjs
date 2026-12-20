@@ -48,6 +48,8 @@ import {
   splitSegments,
   toNativePath,
   tokens,
+  holdsEscape,
+  holdsUndecoded,
 } from "./shell-parse.mjs";
 
 const WRITES_COMMITS = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am"]);
@@ -174,7 +176,9 @@ const deletesBy = (ref, trunk) => ref.replace(/^\+/, "").startsWith(":") && land
 function pushReason(rest, onTrunk, trunk, upstream, isTrunkOpen) {
   const refs = positionals(rest);
   // `HEAD~1:feat/x` lands on feat/x; only a refspec without a destination lands where HEAD is.
-  const named = refs.some((a) => landsOn(a, trunk) || (!a.includes(":") && isHead(a.replace(/^\+/, "")) && onTrunk));
+  // After the remote, a ref that still holds a quote or escape could name anything: read as trunk.
+  const unreadable = refs.slice(1).some((a) => holdsEscape(destinationOf(a)));
+  const named = unreadable || refs.some((a) => landsOn(a, trunk) || (!a.includes(":") && isHead(a.replace(/^\+/, "")) && onTrunk));
   const deleting = `Deleting the remote ${trunk} isn't allowed.`;
   if (rest.includes("--delete") || rest.includes("-d")) return named ? deleting : null;
   if (refs.some((a) => deletesBy(a, trunk))) return deleting;
@@ -379,6 +383,11 @@ export function unknownShellReadings(platform = process.platform) {
   return platform === "win32" ? ["bash", "powershell"] : ["bash"];
 }
 
+// A subcommand or flag with a `$'…'` backslash the guard could not decode could be any git command: refused.
+// A message or value holding one is not compared by any rule, so it stays allowed.
+const UNREADABLE_REASON = "A git subcommand or flag holds a $'…' escape this guard cannot decode, so it cannot tell what runs. Write the word plainly.";
+const unreadableCall = ({ sub, rest }) => [sub ?? "", ...rest.filter((a) => a.startsWith("-"))].some(holdsUndecoded);
+
 function checkAs(command, cwd, shell) {
   const config = readConfig();
   const environment = environmentReason(command, loadEnvironmentRules(config), shell);
@@ -389,10 +398,11 @@ function checkAs(command, cwd, shell) {
   const state = { config, served: null, branches: new Map() };
   const dirs = newDirectoryState(cwd);
   for (const segment of splitSegments(command, shell)) {
-    const toks = tokens(segment);
+    const toks = tokens(segment, shell);
     if (moveDirectory(dirs, toks)) continue;
     const parsed = parseGit(toks) ?? parseGh(toks);
     if (!parsed) continue;
+    if (unreadableCall(parsed)) return UNREADABLE_REASON;
     const repoDir = parsed.dirOverride ? path.resolve(dirs.current, toNativePath(parsed.dirOverride)) : dirs.current;
     const reason = checkGit(parsed, repoDir, state);
     if (reason) return reason;

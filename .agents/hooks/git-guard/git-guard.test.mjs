@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { unknownShellReadings, worktreeRecipe } from "./git-guard.mjs";
+import { check, unknownShellReadings, worktreeRecipe } from "./git-guard.mjs";
 
 const HOOK = path.join(import.meta.dirname, "git-guard.mjs");
 const onWindows = process.platform === "win32";
@@ -247,6 +247,112 @@ describe("trunk protection (any repo)", () => {
     blocked(`cd ${posix(plainRepo)} && git commit -m x`, home);
     blocked(`git -C ${posix(plainRepo)} commit -m x`, home);
     blocked("git commit -m x", posix(plainRepo));
+  });
+});
+
+describe("quoting and escaping forms that hide a command or trunk", () => {
+  it("reads quotes and escapes inside a word: m''ain, ma\"\"in, ma\\in", () => {
+    blocked("git push -f origin m''ain", plainRepo);
+    blocked('git push -f origin ma""in', plainRepo);
+    blocked("git push -f origin ma\\in", plainRepo);
+    blocked("git push origin 'ma'in", plainRepo);
+    blocked("git push origin ma'in", plainRepo);
+    blocked("git pu''sh origin main", plainRepo);
+    blocked("git push -f origin ma`in", plainRepo, "PowerShell");
+  });
+  it("splits after a PowerShell backtick-escaped quote inside double quotes", () => {
+    blocked('echo "`""; git push --force origin main', plainRepo, "PowerShell");
+    blocked('echo "a`"b; c"; git push --force origin main', plainRepo, "PowerShell");
+    blocked('echo `"; git push --force origin main', plainRepo, "PowerShell");
+  });
+  it("skips PowerShell here-strings, and reads what follows them", () => {
+    blocked("$m = @'\nit's\n'@; git push --force origin main", plainRepo, "PowerShell");
+    blocked('$m = @"\nsay "hi"\n"@; git push --force origin main', plainRepo, "PowerShell");
+    allowed("$m = @'\ngit push --force origin main\n'@\nWrite-Host $m", plainRepo, "PowerShell");
+    allowed('git commit -m @"\ngit push --force origin main\n"@ --allow-empty', home, "PowerShell");
+  });
+  it("ends a bash $'...' string at an unescaped quote only", () => {
+    blocked("echo $'\\''; git push --force origin main", plainRepo);
+    blocked("echo $'a\\'b; c'; git push --force origin main", plainRepo);
+    allowed("echo $'it\\'s; git push --force origin main'", plainRepo);
+  });
+  it("reads an escaped quote as a literal character, not a quote pair", () => {
+    onBranch(plainRepo, () => {
+      blocked('git push --force --push-option=\\" origin main --push-option=\\"', plainRepo);
+      blocked("git push --force --push-option=\\' origin main --push-option=\\'", plainRepo);
+      blocked('git push --force --push-option=`" origin main --push-option=`"', plainRepo, "PowerShell");
+    });
+  });
+  it("removes escapes from subcommands, flags and branches", () => {
+    blocked("git pu\\sh -f origin main", plainRepo);
+    blocked("git push -\\f origin main", plainRepo);
+    blocked("git pu`sh -f origin main", plainRepo, "PowerShell");
+    blocked("git push -`f origin main", plainRepo, "PowerShell");
+  });
+  it("reads $'main' and $\"main\" as main", () => {
+    blocked("git push -f origin $'main'", plainRepo);
+    blocked('git push -f origin $"main"', plainRepo);
+    blocked("git push -f origin $'ma\\'in'", plainRepo);
+    blocked("git push -f origin $'ma\\\\in'", plainRepo);
+  });
+  it("decodes the full ANSI-C escape set in $'...' words", () => {
+    blocked("git $'pu\\x73h' --force origin main", plainRepo);
+    blocked("git $'\\160ush' --force origin main", plainRepo);
+    blocked("git $'pu\\u0073h' --force origin main", plainRepo);
+    blocked("git $'pu\\U00000073h' --force origin main", plainRepo);
+    blocked("git push $'--for\\x63e' origin main", plainRepo);
+    blocked("git push --force origin $'ma\\x69n'", plainRepo);
+    blocked("git push --force origin $'m\\141in'", plainRepo);
+  });
+  it("refuses a subcommand or flag with an undecodable $'...' escape, not a message", () => {
+    blocked("git $'pu\\qsh' --force origin main", plainRepo);
+    blocked("git push $'--for\\qce' origin main", plainRepo);
+    blocked("git push --force origin $'ma\\qin'", plainRepo);
+    allowed("git commit -m $'x\\qy\\tz' --allow-empty", home);
+  });
+  it("ends a $'...' word at an unescaped quote, so a commit message keeps its text", () => {
+    allowed("git commit -m $'it\\'s -n ok' --allow-empty", home);
+    blocked("git commit -m $'it\\'s' -n --allow-empty", home);
+  });
+  it("reads a PowerShell here-string as one literal word", () => {
+    allowed("git commit -m @'\nit's -n ok\n'@ --allow-empty", home, "PowerShell");
+    allowed('git commit -m @"\nit\'s -n ok\n"@ --allow-empty', home, "PowerShell");
+    blocked("git commit -m @'\nit's -n ok\n'@\ngit push --force origin main", plainRepo, "PowerShell");
+    blocked("git commit -m @'\nmsg\n'@ -n --allow-empty", home, "PowerShell");
+  });
+  it("does not let the PID before a quote open an ANSI-C string", () => {
+    blocked("echo $$'\\'; git push --force origin main", plainRepo);
+    blocked("echo $$$'a'; git push --force origin main", plainRepo);
+  });
+  it("opens a PowerShell here-string only at the start of a token", () => {
+    blocked("echo x@'\n'; git push --force origin main", plainRepo, "PowerShell");
+    blocked('echo x@"\n"; git push --force origin main', plainRepo, "PowerShell");
+  });
+  it("keeps escaped, quoted and Windows-path commands allowed", () => {
+    allowed('git commit -m "it\'s \\"q\\" C:\\\\repo `x` back\\\\slash" --allow-empty', home);
+    allowed("git push origin feat/x", plainRepo);
+    allowed("git push -f origin $'feat/x'", plainRepo);
+    allowed("echo $$; git push origin feat/x", plainRepo);
+    allowed("git push --push-option=\\\" origin feat/x", plainRepo);
+    allowed("git -C C:\\repo push origin feat/x", plainRepo, "PowerShell");
+    allowed("Set-Location C:\\repo; git push -f origin feat/x", plainRepo, "PowerShell");
+    allowed("git commit -m 'C:\\repo `x`' --allow-empty", home, "PowerShell");
+    allowed("echo x@'; git push origin feat/x", plainRepo, "PowerShell");
+  });
+  it("keeps common commands allowed", () => {
+    allowed('git commit -m "fix: ma\\in, it\'s `x` and m\'\'ain" --allow-empty', home);
+    allowed("git commit -m \"say \\\"hi\\\"\" --allow-empty", home);
+    allowed("git push origin feat/x", plainRepo);
+    allowed("git push -u origin 'feat/x'", plainRepo);
+    allowed("git push -f origin feat/x", plainRepo);
+    allowed('git push origin "feat/x"', plainRepo);
+    allowed('Write-Host "a `"quoted`" word"', plainRepo, "PowerShell");
+    allowed('Write-Host "tick `` and `"q`""; Get-Date', plainRepo, "PowerShell");
+    allowed("echo $'tab\\there'; ls", plainRepo);
+  });
+  it("on Windows reads an unknown shell as bash and PowerShell both, elsewhere as bash", () => {
+    assert.ok(check('echo "`""; git push --force origin main', plainRepo, "powershell"));
+    assert.equal(check("git push origin feat/x", plainRepo), null);
   });
 });
 

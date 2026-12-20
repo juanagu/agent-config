@@ -2,6 +2,9 @@
 // following directory changes, and reading flags. Nothing here knows git.
 import { homedir } from "node:os";
 import path from "node:path";
+import { ANSI_C, hereStringEnd, startsToken } from "./shell-words.mjs";
+
+export { holdsEscape, holdsUndecoded, tokens } from "./shell-words.mjs";
 
 const CD_COMMANDS = new Set(["cd", "pushd", "Push-Location", "Set-Location", "sl", "chdir"]);
 const PUSH_COMMANDS = new Set(["pushd", "Push-Location"]);
@@ -42,60 +45,100 @@ function heredocEnd(command, from, delimiter, indented) {
   return found ? found.index + found[0].length : command.length;
 }
 
-// Splits on shell separators outside quotes, and skips heredoc bodies (a commit message is not a command).
-// A continuation is joined here, where quotes, escapes and heredoc bodies are known: not inside single
-// quotes or a heredoc body, and not after an escaped backslash.
-export function splitSegments(command, shell = "bash") {
-  const segments = [];
-  let current = "";
-  // The segment with every `<` inside quotes blanked, so only a heredoc opener the shell sees is found.
-  let unquoted = "";
-  let quote = null;
-  let i = 0;
-  while (i < command.length) {
-    const ch = command[i];
-    const skipped = quote === "'" ? 0 : continuation(command, i, shell);
-    if (skipped) {
-      if (shell === "powershell") current += " ";
-      i += skipped;
-    } else if (ch === "\\" && shell !== "powershell" && quote !== "'" && i + 1 < command.length) {
-      current += ch + command[i + 1];
-      unquoted += ch + (command[i + 1] === "<" ? " " : command[i + 1]);
-      i += 2;
-    } else if (quote) {
-      if (ch === quote) quote = null;
-      current += ch;
-      unquoted += ch === "<" ? " " : ch;
-      i++;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-      current += ch;
-      unquoted += ch;
-      i++;
-    } else if (ch === "\n" && HEREDOC_START.test(unquoted)) {
-      const [, indented, delimiter] = unquoted.match(HEREDOC_START);
-      segments.push(current);
-      current = "";
-      unquoted = "";
-      i = heredocEnd(command, i, delimiter, indented === "-");
-    } else if (ch === "\n" || ch === ";" || ch === "|" || command.startsWith("&&", i)) {
-      segments.push(current);
-      current = "";
-      unquoted = "";
-      i += command.startsWith("&&", i) || command.startsWith("||", i) ? 2 : 1;
-    } else {
-      current += ch;
-      unquoted += ch;
-      i++;
-    }
-  }
-  segments.push(current);
-  return segments.map((s) => s.trim()).filter(Boolean);
+// The scanner's state. `unquoted` is the segment with every `<` inside quotes blanked, so only a heredoc
+// opener the shell sees is found; `dollarAt` is where the last `$` that did not complete a `$$` pair sat, so
+// `$'` opens an ANSI-C string only when its `$` is the shell's own.
+function newScan(command, shell) {
+  return { command, shell, powershell: shell === "powershell", segments: [], current: "", unquoted: "", quote: null, dollarAt: -2, i: 0, ch: "" };
 }
 
-export function tokens(segment) {
-  const matches = segment.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
-  return matches.map((t) => t.replace(/^["']|["']$/g, ""));
+function take(s, text, seen = text) {
+  s.current += text;
+  s.unquoted += seen;
+  s.i += text.length;
+}
+
+function endSegment(s, next) {
+  s.segments.push(s.current);
+  s.current = "";
+  s.unquoted = "";
+  s.i = next;
+}
+
+// A continuation is joined here, where quotes and escapes are known: not inside single quotes.
+function scanContinuation(s) {
+  const skipped = s.quote === "'" ? 0 : continuation(s.command, s.i, s.shell);
+  if (!skipped) return false;
+  if (s.powershell) s.current += " ";
+  s.i += skipped;
+  return true;
+}
+
+function scanHereString(s) {
+  if (!s.powershell || s.quote || s.ch !== "@" || !startsToken(s.command, s.i)) return false;
+  const end = hereStringEnd(s.command, s.i);
+  if (end < 0) return false;
+  s.current += s.command.slice(s.i, end);
+  s.unquoted += " ";
+  s.i = end;
+  return true;
+}
+
+// An escaped character is never a quote, a separator or a `<`: bash's backslash, PowerShell's backtick.
+function scanEscape(s) {
+  const mark = s.powershell ? "`" : "\\";
+  if (s.ch !== mark || s.quote === "'" || s.i + 1 >= s.command.length) return false;
+  const next = s.command[s.i + 1];
+  take(s, mark + next, mark + (next === "<" ? " " : next));
+  return true;
+}
+
+function scanInsideQuote(s) {
+  if (!s.quote) return false;
+  if (s.ch === (s.quote === ANSI_C ? "'" : s.quote)) s.quote = null;
+  take(s, s.ch, s.ch === "<" ? " " : s.ch);
+  return true;
+}
+
+function scanQuoteOpen(s) {
+  if (s.ch !== '"' && s.ch !== "'") return false;
+  s.quote = s.ch === "'" && !s.powershell && s.dollarAt === s.i - 1 ? ANSI_C : s.ch;
+  take(s, s.ch);
+  return true;
+}
+
+function scanHeredoc(s) {
+  if (s.ch !== "\n" || !HEREDOC_START.test(s.unquoted)) return false;
+  const [, indented, delimiter] = s.unquoted.match(HEREDOC_START);
+  endSegment(s, heredocEnd(s.command, s.i, delimiter, indented === "-"));
+  return true;
+}
+
+function scanSeparator(s) {
+  const double = s.command.startsWith("&&", s.i) || s.command.startsWith("||", s.i);
+  if (s.ch !== "\n" && s.ch !== ";" && s.ch !== "|" && !double) return false;
+  endSegment(s, s.i + (double ? 2 : 1));
+  return true;
+}
+
+// A `$` right after another recorded `$` completes `$$` (the PID), so neither can open `$'`.
+function scanPlain(s) {
+  if (s.ch === "$") s.dollarAt = s.dollarAt === s.i - 1 ? -2 : s.i;
+  take(s, s.ch);
+  return true;
+}
+
+const SCAN_STEPS = [scanContinuation, scanHereString, scanEscape, scanInsideQuote, scanQuoteOpen, scanHeredoc, scanSeparator, scanPlain];
+
+// Splits on shell separators outside quotes, and skips heredoc bodies (a commit message is not a command).
+export function splitSegments(command, shell = "bash") {
+  const s = newScan(command, shell);
+  while (s.i < command.length) {
+    s.ch = command[s.i];
+    SCAN_STEPS.find((step) => step(s));
+  }
+  s.segments.push(s.current);
+  return s.segments.map((seg) => seg.trim()).filter(Boolean);
 }
 
 // Index of the program after an `rtk` prefix and VAR=value assignments.
