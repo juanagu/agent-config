@@ -1,19 +1,20 @@
 // Every place a repo names a Node version, as written: Dockerfiles (`FROM node:…`, through the
 // file's `ARG` defaults), CI `node-version` (a scalar, a list, or a matrix it points at), .nvmrc,
 // .node-version and `engines`. node-runtime.mjs judges them.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { isWalkable, readEntries } from "./skip-dirs.mjs";
 
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "coverage"]);
-const MAX_DEPTH = 3;
 const FROM_NODE = /^\s*FROM\s+(?:--\S+\s+)*(?:[\w.:-]+\/)*node:([^\s@]+)/gim;
 const DOCKER_ARG = /^\s*ARG\s+(\w+)=["']?([^\s"']+)/gim;
 const ARG_REFERENCE = /\$\{(\w+)(?::-([^}]*))?\}|\$(\w+)/g;
 const MATRIX_REFERENCE = /^\$\{\{\s*matrix\.([\w-]+)\s*\}\}$/;
 
-function walk(dir, depth = 0, out = []) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory() && depth < MAX_DEPTH && !SKIP_DIRS.has(entry.name)) walk(join(dir, entry.name), depth + 1, out);
+// Every file under `dir`, at any depth: a Dockerfile can sit anywhere in a monorepo. Nested
+// checkouts (another repo's own `.git`) and the shared skip list are not entered.
+function walk(dir, out = []) {
+  for (const entry of readEntries(dir)) {
+    if (isWalkable(dir, entry)) walk(join(dir, entry.name), out);
     else if (entry.isFile()) out.push(join(dir, entry.name));
   }
   return out;
