@@ -19,13 +19,13 @@ function ensureDirectory(dir) {
   mkdirSync(dir, { recursive: true });
 }
 
-// Returns { linked, copied, removed, left, edited }: what changed this run, the broken links left as
-// the user's, and the copies of dropped agents the user had edited, left in place.
+// Returns { linked, copied, removed, left, edited, unattributed }: what changed this run, the broken links left as
+// the user's, and the copies of dropped agents the user had edited or no clone is recorded for, left in place.
 export function linkRepoAgents(linker, repoDir, { dir, source }) {
   const sourceDir = join(repoDir, source);
   ensureDirectory(dir);
   const names = existsSync(sourceDir) ? readdirSync(sourceDir).filter(isAgentFile) : [];
-  const result = { linked: 0, copied: 0, removed: [], left: [], edited: [] };
+  const result = { linked: 0, copied: 0, removed: [], left: [], edited: [], unattributed: [] };
   for (const name of names) {
     const outcome = linker.linkFile(join(dir, name), join(sourceDir, name));
     if (outcome === "linked") result.linked++;
@@ -40,6 +40,7 @@ export function linkRepoAgents(linker, repoDir, { dir, source }) {
     const outcome = linker.forgetCopy(join(dir, name), sourceDir);
     if (outcome === "removed") result.removed.push(name);
     if (outcome === "edited") result.edited.push(name);
+    if (outcome === "unattributed") result.unattributed.push(name);
   }
   return result;
 }

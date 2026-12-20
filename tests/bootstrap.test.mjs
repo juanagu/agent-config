@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cloneTargetFromPackage, parseBootstrapArgs, resolvePinnedRef, sameRepo } from "../scripts/install/bootstrap.mjs";
+import { cloneTargetFromPackage, homeFromArgs, packagePinToEnforce, parseBootstrapArgs, resolvePin, resolvePinnedRef, sameRepo } from "../scripts/install/bootstrap.mjs";
 import { expandHome } from "../scripts/install/paths.mjs";
-import { clearSavedPinnedRef, savedPinnedRef } from "../scripts/install/prompts.mjs";
+import { answersFile, clearSavedPinnedRef, savedPinnedRef } from "../scripts/install/prompts.mjs";
 import { cleanGitEnv } from "./support/git-env.mjs";
 import { freshDir, makeFixtureClone } from "./support/fixture-clone.mjs";
 
@@ -226,6 +226,134 @@ test("the saved pin is per clone, cleared by --repo without a ref, and package.j
   assert.equal(savedPinnedRef(file, b), "v1", "another clone's pin stays");
 
   const plain = bootstrapInto(b, upstream);
-  assert.equal(plain.status, 1, "a clone detached at a tag, asked for no ref: the pin is cleared, so there is nothing to return to");
-  assert.equal(savedPinnedRef(file, b), null);
+  assert.equal(plain.status, 1, "a clone detached at a tag, asked for no ref: nothing to return to, so the update fails");
+  assert.equal(savedPinnedRef(file, b), "v1", "a failed update keeps the pin");
+
+  execFileSync("git", ["-C", b, "switch", "-q", "main"], { env: cleanGitEnv() });
+  assert.equal(bootstrapInto(b, upstream).status, 0);
+  assert.equal(savedPinnedRef(file, b), null, "the pin goes once the update worked");
+});
+
+test("a clone moved onto a branch drops its saved pin on a plain run, with no refusal; a fresh clone inherits none", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("tag", "v1");
+
+  const tmp = freshDir(t, "agent-config-pin-moved-");
+  const home = join(tmp, "home");
+  const env = cleanGitEnv();
+  delete env.AGENT_CONFIG_REF;
+  const file = join(home, ".config", "agent-config", "config-install.json");
+  const clone = join(tmp, "a");
+  const bootstrapPlain = (repo) => spawnSync(process.execPath, [bootstrap, "--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env: { ...env, AGENT_CONFIG_DIR: "" } });
+
+  assert.equal(bootstrapPlain(`${upstream}#v1`).status, 0);
+  assert.equal(savedPinnedRef(file, clone), "v1");
+  execFileSync("git", ["-C", clone, "switch", "-q", "main"], { env: cleanGitEnv() });
+  delete process.env.AGENT_CONFIG_REF;
+  assert.equal(resolvePinnedRef(clone, home), null, "on a branch, the saved pin neither refuses nor warns");
+  assert.equal(savedPinnedRef(file, clone), null);
+
+  execFileSync("git", ["-C", clone, "switch", "-q", "--detach", "v1"], { env: cleanGitEnv() });
+  assert.equal(bootstrapPlain(`${upstream}#v1`).status, 0, "back on the tag, pinned again");
+  assert.equal(savedPinnedRef(file, clone), "v1");
+  rmSync(clone, { recursive: true, force: true });
+  assert.equal(spawnSync(process.execPath, [bootstrap, "--repo", upstream, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env }).status, 0);
+  assert.equal(savedPinnedRef(file, clone), null, "a fresh clone at the path starts with no pin");
+});
+
+test("the bootstrapper reads only --home from the installer's flags", () => {
+  assert.equal(homeFromArgs(["--global", "--future-flag", "--home", "/h", "--yes"]), "/h");
+  assert.equal(homeFromArgs(["--home=/h2"]), null, "the installer rejects --home=, so the bootstrapper does not read it");
+  assert.equal(homeFromArgs(["--home", "/first", "--home", "/last"]), "/last", "the last one wins, as in the installer");
+  assert.equal(homeFromArgs(["--home", "~/h"]), expandHome("~/h"));
+  assert.equal(homeFromArgs(["--home", "--yes"]), null);
+  assert.equal(homeFromArgs(["--global", "--future-flag"]), null);
+  assert.equal(homeFromArgs(["--home"]), null);
+});
+
+test("a clone on another branch than its package.json pins is refused, naming where the pin came from; a saved pin alone is not", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("tag", "v1");
+
+  const tmp = freshDir(t, "agent-config-package-pin-");
+  const home = join(tmp, "home");
+  const env = cleanGitEnv();
+  delete env.AGENT_CONFIG_REF;
+  const bootstrapInto = (clone, repo) => spawnSync(process.execPath, [bootstrap, "--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env: { ...env, AGENT_CONFIG_DIR: "" } });
+
+  const saved = join(tmp, "saved");
+  assert.equal(bootstrapInto(saved, `${upstream}#v1`).status, 0);
+  execFileSync("git", ["-C", saved, "switch", "-q", "main"], { env: cleanGitEnv() });
+  const plain = bootstrapInto(saved, upstream);
+  assert.equal(plain.status, 0, "a saved pin alone never refuses a clone moved onto a branch");
+
+  const pkg = JSON.parse(readFileSync(join(upstream, "package.json"), "utf8"));
+  writeFileSync(join(upstream, "package.json"), JSON.stringify({ ...pkg, repository: "github:owner/agent-config#v1" }));
+  git("commit", "-q", "-am", "pin v1 in package.json");
+  const pinned = join(tmp, "pinned");
+  assert.equal(bootstrapInto(pinned, upstream).status, 0);
+  const refused = bootstrapInto(pinned, upstream);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /is on branch main, but package\.json pins v1.*switch --detach v1/);
+});
+
+test("a saved pin that resolved is not held against package.json's pin; with no saved pin the package.json pin is enforced", (t) => {
+  const tmp = freshDir(t, "agent-config-saved-vs-package-pin-");
+  const clone = join(tmp, "clone");
+  mkdirSync(clone);
+  const git = (...args) => execFileSync("git", ["-C", clone, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { env: cleanGitEnv(), stdio: "ignore" });
+  git("init", "-q", "-b", "dev");
+  writeFileSync(join(clone, "package.json"), JSON.stringify({ repository: "github:owner/agent-config#stable" }));
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+
+  const home = join(tmp, "home");
+  const file = answersFile(home);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ pinnedRefs: { [realpathSync(clone)]: "dev" } }));
+  const saved = resolvePin(clone, home);
+  assert.deepEqual(saved, { ref: "dev", source: "saved" }, "the clone sits on its saved pin");
+  assert.equal(packagePinToEnforce(clone, saved.source), null, "so package.json's different pin is not enforced");
+
+  clearSavedPinnedRef(file, clone);
+  const plain = resolvePin(clone, home);
+  assert.deepEqual(plain, { ref: "stable", source: "package" });
+  assert.equal(packagePinToEnforce(clone, plain.source), "stable", "with no saved pin the package.json pin still applies");
+});
+
+test("an AGENT_CONFIG_REF inherited from the shell is ignored: nothing is refused and no pin is saved from it", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("tag", "v1");
+
+  const tmp = freshDir(t, "agent-config-env-pin-");
+  const home = join(tmp, "home");
+  const env = { ...cleanGitEnv(), AGENT_CONFIG_DIR: "" };
+  delete env.AGENT_CONFIG_REF;
+  const bootstrapInto = (clone, extraEnv) => spawnSync(process.execPath, [bootstrap, "--repo", upstream, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env: { ...env, ...extraEnv } });
+
+  const pkg = JSON.parse(readFileSync(join(upstream, "package.json"), "utf8"));
+  writeFileSync(join(upstream, "package.json"), JSON.stringify({ ...pkg, repository: "github:owner/agent-config#main" }));
+  git("commit", "-q", "-am", "pin main in package.json");
+  const clone = join(tmp, "clone");
+  assert.equal(bootstrapInto(clone, {}).status, 0);
+
+  const inherited = bootstrapInto(clone, { AGENT_CONFIG_REF: "v1" });
+  assert.equal(inherited.status, 0, inherited.stderr);
+  assert.doesNotMatch(inherited.stderr, /AGENT_CONFIG_REF/);
+  const fresh = bootstrapInto(join(tmp, "fresh"), { AGENT_CONFIG_REF: "v1" });
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.equal(bootstrapInto(join(tmp, "fresh"), {}).status, 0, "the next run is not refused either");
+  assert.equal(savedPinnedRef(answersFile(home), realpathSync(join(tmp, "fresh"))), null);
 });

@@ -149,11 +149,14 @@ export function createLinker(toolDir, copies = {}, imports = {}, links = {}, ori
 
   // A copy we made of a file the clone no longer has. Only a file still holding what we wrote is
   // removed: an edit, a folder or a link the user put there is theirs. Returns "removed", "edited"
-  // (a changed file, left and to be listed) or false. Only a copy made from `sourceDir` is this
-  // clone's: the record is shared by every clone, and another's copies are not ours to remove.
+  // (a changed file, left and to be listed), "unattributed" (a copy recorded before origins existed:
+  // another clone sharing the record may have made it, so it and its record stay and it is listed)
+  // or false. Only a copy made from `sourceDir` is this clone's to remove.
   function forgetCopy(path, sourceDir) {
     const key = toPosix(path);
-    if (!(key in copies) || !isUnder(origins[key], sourceDir)) return false;
+    if (!(key in copies)) return false;
+    if (!(key in origins)) return "unattributed";
+    if (!isUnder(origins[key], sourceDir)) return false;
     const stat = lstat(path);
     const ours = isOurCopy(path, stat);
     delete copies[key];
