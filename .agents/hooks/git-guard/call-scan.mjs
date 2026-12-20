@@ -26,8 +26,8 @@ export const toList = (value) => (Array.isArray(value) ? value : [value]);
 export const isQuoted = (raw) => /^["']/.test(raw);
 export const unquote = (raw) => raw.replace(/^["']|["']$/g, "");
 
-// The command's own name, without a directory or Windows' .exe.
-export const commandName = (word) => lower(path.basename(word.replace(/\\/g, "/"))).replace(/\.exe$/, "");
+// The command's own name, without a directory or a Windows launcher suffix.
+export const commandName = (word) => lower(path.basename(word.replace(/\\/g, "/"))).replace(/\.(exe|cmd|ps1)$/, "");
 
 // The forms a word can be declared as: as written (`@scope/cli`), its basename (`/usr/bin/cli`, `cli.exe`), or
 // either without a package version (`@scope/cli@latest`, `cli@3`), after shell punctuation is stripped.
@@ -50,11 +50,11 @@ export function flagValue(args, i, flag) {
 
 // Every environment the arguments name, and the arguments left once those are removed. A flag left without
 // a value names nothing, so the CLI would fall back to the linked environment; one after `--` belongs to the
-// program the CLI runs.
+// program the CLI runs. A `--` right after the CLI's word is the runner's (`npm exec cli -- up`), not the CLI's.
 export function readArgs(args, flags) {
   const environments = [];
   const rest = [];
-  for (let i = 0; i < args.length; ) {
+  for (let i = args[0] === "--" ? 1 : 0; i < args.length; ) {
     if (args[i] === "--") {
       rest.push(...args.slice(i));
       break;

@@ -6,8 +6,9 @@ const COPILOT_SHELLS = new Set(["bash", "powershell", "Bash"]);
 const ANTIGRAVITY_SHELL = "run_command";
 const CLAUDE_MCP_PREFIX = "mcp__";
 
-// An MCP call as the database rule reads it: the tool's full name and its input.
-const mcpCall = (name, input) => ({ mcp: { name, input } });
+// An MCP call as the database rule reads it: the tool's full name, its input, and other text that names
+// the server (a URL, a launch command) which the tool pattern is tested against too.
+const mcpCall = (name, input, hints = []) => ({ mcp: { name, input, hints: hints.filter((h) => typeof h === "string" && h) } });
 
 // Copilot may hand the tool arguments over as a JSON string rather than an object.
 function asObject(value) {
@@ -44,7 +45,7 @@ export const ADAPTERS = {
   // `continue` stays true: deny this command, not the agent.
   cursor: {
     read: (input) => {
-      if (input.tool_name) return mcpCall(`${input.mcp_server_name ?? ""}__${input.tool_name}`, input.tool_input);
+      if (input.tool_name) return mcpCall(`${input.mcp_server_name ?? ""}__${input.tool_name}`, input.tool_input, [input.url, input.mcp_server_url, input.command]);
       return { command: input.command ?? "", cwd: input.cwd };
     },
     deny: (reason) => denyJson({ continue: true, permission: "deny", user_message: reason, agent_message: reason }),

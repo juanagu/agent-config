@@ -415,7 +415,7 @@ function main() {
     modes?.setDeadline(MODE_BUDGET_MS);
     const call = adapter.read(JSON.parse(readFileSync(0, "utf8")));
     if (!call) return 0;
-    reason = call.mcp ? mcpDatabaseReason(call.mcp.name, call.mcp.input, readConfig()) : check(call.command, call.cwd ?? process.cwd(), call.shell);
+    reason = call.mcp ? mcpDatabaseReason(call.mcp.name, call.mcp.input, readConfig(), call.mcp.hints) : check(call.command, call.cwd ?? process.cwd(), call.shell);
   } catch {
     return 0;
   }

@@ -154,13 +154,15 @@ function dropRetiredMatchers(value, paths) {
   }
 }
 
-// A hook event the registration has that the user's file lacks (Cursor's beforeMCPExecution, added after
-// beforeShellExecution) is added whole; one the file has is left as the user keeps it.
+// A hook event the registration has that the user's file lacks the guard in (Cursor's beforeMCPExecution,
+// added after beforeShellExecution) gets the guard's entries appended, after any hook the user keeps there.
 function addMissingEvents(value, registration, paths) {
   for (const path of paths) {
-    if (arrayAt(value, path).length > 0) continue;
+    const existing = arrayAt(value, path);
+    if (existing.some((entry) => runsScript(entry, GIT_GUARD_NEEDLE))) continue;
+    const guards = arrayAt(registration, path).filter((entry) => runsScript(entry, GIT_GUARD_NEEDLE));
     const parent = path.slice(0, -1).reduce((node, key) => (node[key] ??= {}), value);
-    parent[path.at(-1)] = structuredClone(arrayAt(registration, path));
+    parent[path.at(-1)] = [...existing, ...structuredClone(guards)];
   }
 }
 

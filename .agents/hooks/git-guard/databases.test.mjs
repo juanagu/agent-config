@@ -91,6 +91,34 @@ describe("wrangler d1 on a protected database's remote", () => {
     blocked("wrangler d1 execute DB --remote --env $E --command x");
     blocked("wrangler d1 execute acme-prod $FLAGS --command x");
   });
+  it("reads flags given before d1 too", () => {
+    blocked("wrangler --remote d1 execute acme-prod --command x");
+    blocked("wrangler $FLAGS d1 execute acme-prod --command x");
+  });
+  it("reads the environment after a runner's own --, and CLOUDFLARE_ENV", () => {
+    blocked("npm exec wrangler -- d1 execute DB --remote --env production --command x");
+    blocked("npx wrangler -- d1 execute DB --remote --env production --command x");
+    blocked("pnpm exec wrangler -- d1 execute DB --remote -e production --command x");
+    allowed("npm exec wrangler -- d1 execute DB --remote --env staging --command x");
+    blocked("CLOUDFLARE_ENV=production wrangler d1 execute DB --remote --command x");
+    blocked("env CLOUDFLARE_ENV=production npx wrangler d1 execute DB --remote --command x");
+    blocked('CLOUDFLARE_ENV="$E" wrangler d1 execute DB --remote --command x');
+    allowed("CLOUDFLARE_ENV=staging wrangler d1 execute DB --remote --command x");
+    allowed("CLOUDFLARE_ENV=production wrangler d1 execute DB --remote --env staging --command x");
+  });
+  it("is not fooled by --preview with a false value, or on a subcommand without a preview", () => {
+    blocked("wrangler d1 execute acme-prod --remote --preview false --command x");
+    blocked("wrangler d1 execute acme-prod --remote --preview=false --command x");
+    blocked("wrangler d1 execute acme-prod --remote --preview=$P --command x");
+    blocked("wrangler d1 delete acme-prod -y --preview");
+    blocked("wrangler d1 info acme-prod --preview");
+    blocked("wrangler d1 export acme-prod --remote --preview");
+  });
+  it("finds wrangler.cmd, wrangler.ps1 and wrangler.exe", () => {
+    blocked("wrangler.cmd d1 info acme-prod");
+    blocked("node_modules\\.bin\\wrangler.ps1 d1 info acme-prod");
+    blocked("wrangler.exe d1 info acme-prod");
+  });
   it("is found behind runners, wrappers, substitutions and shell strings", () => {
     blocked("npx wrangler d1 execute acme-prod --remote --command x");
     blocked("npx wrangler@latest d1 execute acme-prod --remote --command x");
@@ -113,7 +141,12 @@ describe("wrangler d1 that stays allowed", () => {
     allowed("wrangler d1 export acme-prod --output out.sql");
     allowed("wrangler d1 execute acme-prod --remote=false --command x");
   });
-  it("runs against the preview database", () => allowed("wrangler d1 execute acme-prod --preview --remote --command x"));
+  it("runs against the preview database", () => {
+    allowed("wrangler d1 execute acme-prod --preview --remote --command x");
+    allowed("wrangler d1 execute acme-prod --remote --preview=true --command x");
+    allowed("wrangler d1 execute acme-prod --remote --preview true --command x");
+    allowed("wrangler d1 migrations apply acme-prod --preview");
+  });
   it("runs against other databases and the binding under another env", () => {
     allowed("wrangler d1 execute acme-dev --remote --command x");
     allowed("wrangler d1 info acme-prod-copy");
@@ -159,6 +192,22 @@ describe("production-only package scripts", () => {
     allowed("npm run build -- db:prod");
     allowed("npm install db:prod");
     allowed("yarn add left-pad");
+  });
+  it("reads npm's lifecycle words as the script itself, not as a run verb", () => {
+    writeConfig({ protectedDatabases: [{ ...ENTRY, scripts: ["start", "test"] }] });
+    blocked("npm start");
+    blocked("npm run start");
+    blocked("npm test");
+    blocked("yarn test");
+    writeConfig({ protectedDatabases: [{ ...ENTRY, scripts: ["db:prod", "start"] }] });
+    allowed("npm test db:prod");
+    allowed("yarn test db:prod");
+    allowed("bun test db:prod");
+    blocked("bun run db:prod");
+    writeConfig({ protectedDatabases: [{ ...ENTRY, scripts: ["test"] }] });
+    allowed("bun test");
+    blocked("bun run test");
+    writeConfig({ protectedDatabases: [ENTRY] });
   });
 });
 
@@ -226,6 +275,15 @@ describe("Cloudflare MCP tools", () => {
     assert.equal(r.status, 0);
     assert.equal(JSON.parse(r.stdout).permission, "deny");
     assert.equal(hook({ ...call, tool_input: "{}" }, "cursor").stdout, "");
+  });
+  it("tests Cursor's <server>__<tool> name and the server's url or command against the pattern", () => {
+    const call = { tool_name: "d1_database_query", mcp_server_name: "cf", tool_input: JSON.stringify({ database_id: ID }) };
+    assert.equal(hook(call, "cursor").stdout, "", "a server named cf misses the default pattern");
+    assert.equal(JSON.parse(hook({ ...call, url: "https://mcp.cloudflare.com/mcp" }, "cursor").stdout).permission, "deny");
+    assert.equal(JSON.parse(hook({ ...call, command: "npx @cloudflare/mcp-server" }, "cursor").stdout).permission, "deny");
+    writeConfig({ protectedDatabases: [ENTRY], protectedDatabaseMcpTools: "^cf__" });
+    assert.equal(JSON.parse(hook(call, "cursor").stdout).permission, "deny");
+    writeConfig({ protectedDatabases: [ENTRY] });
   });
   it("lets a shell call through the MCP path untouched", () => allowed("ls"));
 });

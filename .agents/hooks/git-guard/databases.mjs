@@ -5,17 +5,24 @@
 // for a script the entry lists as production-only. `--local`, `--preview`, other databases and commands
 // that name no database stay allowed. Cloudflare MCP tools are read by database-mcp.mjs.
 import { CONFIG_HINT } from "./config.mjs";
-import { EXPANDED, UNKNOWN, argsFrom, lower, readArgs, scanCommandLine, wordCandidates } from "./call-scan.mjs";
+import { EXPANDED, UNKNOWN, argsFrom, lower, readArgs, scanCommandLine, unquote, wordCandidates } from "./call-scan.mjs";
 import { foldContinuations } from "./shell-parse.mjs";
 
 const PROVIDER = "cloudflare-d1";
 const WRANGLER = "wrangler";
 const MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
-const NPM_RUN_WORDS = new Set(["run", "run-script", "rum", "urn", "test", "start", "stop", "restart"]);
+// `run` verbs take the script as the next word; the lifecycle words are the script itself (`npm start` calls
+// the `start` script, and `npm test db:prod` runs `test` with an argument).
+const RUN_VERBS = new Set(["run", "run-script", "rum", "urn"]);
+const LIFECYCLE_SCRIPTS = new Set(["test", "t", "tst", "start", "stop", "restart"]);
+const ENV_ASSIGNMENT = /^CLOUDFLARE_ENV=(.*)$/s;
 const ENV_FLAGS = ["--env", "-e"];
 // Wrangler 4.x: these act on the local database unless `--remote` is given; every other subcommand that
 // takes a database (info, delete, time-travel, insights, a future one) acts on the remote.
 const LOCAL_BY_DEFAULT = new Set(["execute", "export", "migrations"]);
+// Subcommands that take --preview; delete, info, time-travel and the rest have no preview database.
+const PREVIEW_COMMANDS = new Set(["execute", "migrations"]);
+const BOOLEAN_FLAGS = new Set(["--remote", "--preview"]);
 const TWO_WORD_COMMANDS = new Set(["migrations", "time-travel"]);
 // Flags whose next word is a value, never the database.
 const VALUE_FLAGS = new Set(["--command", "--file", "-f", "--persist-to", "--output", "--config", "-c", "--cwd", "--env-file", "--timestamp", "--bookmark", "--time-period", "--limit", "--sort-by", "--sort-type", "--sort-direction", "--table"]);
@@ -51,8 +58,9 @@ function bindingProtected(rule, environments) {
   return environments.some((e) => e === UNKNOWN || rule.environments.has(e));
 }
 
-// The words of a `d1` call and its flags. A flag's value is not a word.
-function splitD1(args) {
+// The words of a wrangler call and its flags, each flag with the value it was given (`--remote=false`,
+// `--remote false`, or null). A flag's value is not a word.
+function splitArgs(args) {
   const words = [];
   const flags = [];
   for (let i = 0; i < args.length; i++) {
@@ -62,8 +70,11 @@ function splitD1(args) {
       words.push(arg);
       continue;
     }
-    flags.push(lower(arg));
-    if (VALUE_FLAGS.has(lower(arg))) i++;
+    const [name, ...inline] = lower(arg).split("=");
+    let value = inline.length ? inline.join("=") : null;
+    if (value === null && BOOLEAN_FLAGS.has(name) && /^(true|false)$/i.test(args[i + 1] ?? "")) value = lower(args[++i]);
+    flags.push({ name, value });
+    if (value === null && VALUE_FLAGS.has(name)) i++;
   }
   return { words, flags };
 }
@@ -76,24 +87,39 @@ function matchedDatabase(rules, words, environments) {
   return null;
 }
 
-const isRemoteFlag = (f) => f === "--remote" || (f.startsWith("--remote=") && !/=(false|0)$/.test(f));
+const isRemote = (f) => f.name === "--remote" && f.value !== "false" && f.value !== "0";
+// Only a plain `--preview` (or `=true`) selects the preview database; the last one given wins.
+const isPreview = (flags) => {
+  const given = flags.filter((f) => f.name === "--preview").at(-1);
+  return given !== undefined && (given.value === null || given.value === "true");
+};
 
 function reachesRemote(sub, flags, wild) {
-  if (flags.includes("--preview")) return false;
+  if (PREVIEW_COMMANDS.has(sub) && isPreview(flags)) return false;
   if (!LOCAL_BY_DEFAULT.has(sub)) return true;
-  return wild || flags.some(isRemoteFlag);
+  return wild || flags.some(isRemote);
+}
+
+// `CLOUDFLARE_ENV=x wrangler …` (also behind `env`, `npx`) selects the environment when no --env is given.
+function assignedEnvironments(raws, start) {
+  const given = raws.slice(0, start).map((raw) => raw.match(ENV_ASSIGNMENT)?.[1]).filter((v) => v !== undefined);
+  const value = lower(unquote(given.at(-1) ?? "")).trim();
+  if (!value) return [];
+  return [EXPANDED.test(value) ? UNKNOWN : value];
 }
 
 function wranglerReason(raws, start, rules) {
-  const { environments, rest } = readArgs(argsFrom(raws, start), ENV_FLAGS);
-  const at = rest.findIndex((a) => lower(a) === "d1");
+  const read = readArgs(argsFrom(raws, start), ENV_FLAGS);
+  const environments = read.environments.length ? read.environments : assignedEnvironments(raws, start);
+  const { words, flags } = splitArgs(read.rest);
+  const at = words.findIndex((w) => lower(w) === "d1");
   if (at < 0) return null;
-  const { words, flags } = splitD1(rest.slice(at + 1));
-  const sub = lower(words[0] ?? "");
-  const [database, ...after] = words.slice(TWO_WORD_COMMANDS.has(sub) ? 2 : 1);
-  // A word after the database that is only an expansion (`$FLAGS`) could be `--remote`.
-  const wild = after.some((w) => /^[$`]/.test(w));
-  const named = matchedDatabase(rules, words.slice(1), environments);
+  const d1 = words.slice(at + 1);
+  const sub = lower(d1[0] ?? "");
+  const [database, ...after] = d1.slice(TWO_WORD_COMMANDS.has(sub) ? 2 : 1);
+  // A word that is only an expansion (`$FLAGS`), before or after the database, could be `--remote`.
+  const wild = [...words.slice(0, at), ...after].some((w) => /^[$`]/.test(w));
+  const named = matchedDatabase(rules, d1.slice(1), environments);
   const expanded = database !== undefined && EXPANDED.test(database);
   if (!named && !expanded) return null;
   if (!reachesRemote(sub, flags, wild)) return null;
@@ -110,13 +136,21 @@ function carriesArgs(callWords, required) {
   return callWords.some((_, i) => required.every((word, k) => callWords[i + k] === word || (!word.startsWith("-") && EXPANDED.test(callWords[i + k] ?? ""))));
 }
 
+// The words that could be the script being run. `run` verbs name it next; a lifecycle word is the script
+// itself; npm calls nothing else a script. yarn, pnpm and bun also take a bare script name, kept as a
+// candidate wherever it sits because a flag's value may come first. `bun test` is bun's own test runner.
+function scriptCandidates(manager, own) {
+  const at = own.findIndex((a) => RUN_VERBS.has(a) || LIFECYCLE_SCRIPTS.has(a));
+  if (at < 0) return manager === "npm" ? [] : own;
+  if (RUN_VERBS.has(own[at])) return own.slice(at + 1);
+  return manager === "bun" && own[at] === "test" ? [] : [own[at]];
+}
+
 function scriptReason(raws, start, rules, manager) {
   const args = argsFrom(raws, start);
   const own = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length).filter((a) => !a.startsWith("-")).map(lower);
-  const runAt = manager === "npm" ? own.findIndex((a) => NPM_RUN_WORDS.has(a)) : -1;
-  if (manager === "npm" && runAt < 0) return null;
   const callWords = argWords(args);
-  const candidates = own.slice(runAt + 1);
+  const candidates = scriptCandidates(manager, own);
   const script = rules.flatMap((r) => r.scripts).find((s) => candidates.includes(s.name) && carriesArgs(callWords, s.args));
   if (!script) return null;
   return `${manager} run ${script.name} is a production-only script (listed in ${CONFIG_HINT}). ${HAND_OFF}`;
@@ -125,7 +159,7 @@ function scriptReason(raws, start, rules, manager) {
 function callFor(rules, word) {
   const candidates = wordCandidates(word);
   if (candidates.includes(WRANGLER)) return { kind: WRANGLER };
-  const manager = candidates.map((c) => c.replace(/\.cmd$/, "")).find((c) => MANAGERS.has(c));
+  const manager = candidates.find((c) => MANAGERS.has(c));
   return manager && rules.some((r) => r.scripts.length) ? { kind: "script", manager } : null;
 }
 

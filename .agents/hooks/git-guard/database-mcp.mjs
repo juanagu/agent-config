@@ -22,9 +22,11 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const mentions = (text, name) => new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`, "i").test(text);
 
 // The reason to refuse an MCP call, or null. Costs one property read when no database is protected.
-export function mcpDatabaseReason(toolName, toolInput, config) {
+export function mcpDatabaseReason(toolName, toolInput, config, hints = []) {
   const rules = loadDatabaseRules(config);
-  if (!rules.length || !toolPattern(config).test(toolName ?? "")) return null;
+  if (!rules.length) return null;
+  const pattern = toolPattern(config);
+  if (![toolName ?? "", ...hints].some((text) => pattern.test(text))) return null;
   const text = typeof toolInput === "string" ? toolInput : JSON.stringify(toolInput ?? {});
   const name = rules.flatMap((r) => [...r.names]).find((n) => mentions(text, n));
   if (!name) return null;
