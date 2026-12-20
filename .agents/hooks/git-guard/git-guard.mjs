@@ -356,7 +356,14 @@ function isServed(state, key) {
   return state.served.includes(key);
 }
 
-export function check(command, cwd, shell = "bash") {
+// A tool that does not say which shell runs (Cursor, Antigravity; on Windows usually PowerShell) is read
+// both ways, and refused if either reading refuses.
+export function check(command, cwd, shell) {
+  if (shell) return checkAs(command, cwd, shell);
+  return checkAs(command, cwd, "bash") ?? checkAs(command, cwd, "powershell");
+}
+
+function checkAs(command, cwd, shell) {
   const config = readConfig();
   const environment = environmentReason(command, loadEnvironmentRules(config), shell);
   if (environment) return environment;

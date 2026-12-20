@@ -60,7 +60,7 @@ export function splitSegments(command, shell = "bash") {
       i += skipped;
     } else if (ch === "\\" && shell !== "powershell" && quote !== "'" && i + 1 < command.length) {
       current += ch + command[i + 1];
-      unquoted += ch + command[i + 1];
+      unquoted += ch + (command[i + 1] === "<" ? " " : command[i + 1]);
       i += 2;
     } else if (quote) {
       if (ch === quote) quote = null;

@@ -23,8 +23,12 @@ function writeConfig(config) {
   writeFileSync(path.join(home, ".config", "agent-config", "git-guard.json"), JSON.stringify(config));
 }
 
-function run(command, tool = "claude") {
-  const payload = tool === "cursor" ? { command, cwd } : { tool_name: "Bash", cwd, tool_input: { command } };
+function run(command, tool = "claude", toolName = "Bash") {
+  const payloads = {
+    cursor: { command, cwd },
+    antigravity: { toolCall: { name: "run_command", args: { CommandLine: command, Cwd: cwd } } },
+  };
+  const payload = payloads[tool] ?? { tool_name: toolName, cwd, tool_input: { command } };
   return spawnSync(process.execPath, [HOOK, "--tool", tool], {
     input: JSON.stringify(payload),
     encoding: "utf8",
@@ -192,6 +196,21 @@ describe("the shell forms around the CLI", () => {
     blocked("fakeclo\\\nud up -e production");
     blocked("echo a\\\\\nfakecloud up -e production");
     blocked("cat > f <<'EOF'\nx \\\nEOF\nfakecloud up -e production");
+  });
+  it("reads a heredoc a shell receives after a continued line", () => {
+    blocked("bash \\\n<<'EOF'\nfakecloud up -e production\nEOF");
+  });
+  it("reads a nested PowerShell string as PowerShell, a path's backslash included", () => {
+    const command = 'pwsh -Command "Write-Host C:\\repo\\\nfakecloud up -e production"';
+    assert.equal(run(command, "claude", "PowerShell").status, 2);
+    assert.equal(run(command.replace("pwsh", "powershell.exe"), "claude", "PowerShell").status, 2);
+  });
+  it("checks both readings when the tool does not name the shell", () => {
+    for (const tool of ["cursor", "antigravity"]) {
+      assert.match(run("Write-Host C:\\repo\\\nfakecloud up -e production", tool).stdout, /deny/, tool);
+      assert.match(run("fakecloud up -e production", tool).stdout, /deny/, tool);
+      assert.equal(run("ls -la", tool).stdout, "", tool);
+    }
   });
   it("reads an environment flag on a continued line", () => blocked("fakecloud up -e staging \\\n -e production"));
   it("reads a cluster ending in the environment flag", () => blocked("fakecloud up -e staging -de production"));

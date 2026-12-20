@@ -110,6 +110,24 @@ describe("trunk protection (any repo)", () => {
     blocked("Write-Host C:\\repo\\\ngit commit -m x", plainRepo, "PowerShell");
     blocked("git commit `\n -m x", plainRepo, "PowerShell");
   });
+  it("does not read an escaped < as a heredoc opener", () => {
+    blocked("echo \\<<EOF\ngit push origin main", plainRepo);
+  });
+  describe("when the tool does not say which shell runs", () => {
+    const viaCursor = (command, cwd) => runRaw({ command, cwd }, "cursor");
+    const viaAntigravity = (command, cwd) => runRaw({ toolCall: { name: "run_command", args: { CommandLine: command, Cwd: cwd } } }, "antigravity");
+    for (const [tool, via] of [["cursor", viaCursor], ["antigravity", viaAntigravity]]) {
+      it(`${tool}: checks both readings, so a PowerShell path ending in a backslash hides nothing`, () => {
+        assert.match(via("Write-Host C:\\repo\\\ngit commit -m x", plainRepo).stdout, /deny/);
+        assert.match(via('Write-Host "C:\\repo\\"; git commit -m x', plainRepo).stdout, /deny/);
+      });
+      it(`${tool}: still reads a bash continuation and lets plain commands run`, () => {
+        assert.match(via("git commit \\\n -m x", plainRepo).stdout, /deny/);
+        assert.equal(via("git status", plainRepo).stdout, "");
+        assert.equal(via("ls -la", plainRepo).stdout, "");
+      });
+    }
+  });
   it("blocks a commit on trunk inside a compound command", () => blocked("git add . && git commit -m x", plainRepo));
   it("blocks a local merge on trunk", () => blocked("git merge feat/x", plainRepo));
   it("blocks an implicit push while on trunk", () => blocked("git push", plainRepo));
