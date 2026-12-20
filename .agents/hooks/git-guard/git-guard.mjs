@@ -2,7 +2,8 @@
 // Pre-shell hook for Claude Code, Cursor, GitHub Copilot and Antigravity CLI (`--tool <name>`, default
 // claude; docs/architecture.md has the table). Enforces the mechanical half of the trunk-based workflow in
 // AGENTS.md so it never depends on the model remembering a sentence:
-//   - no commit, merge, rebase, cherry-pick, revert or am while on trunk
+//   - no commit, merge, rebase, cherry-pick, revert or am while on trunk, except their --abort and
+//     --quit, which write no commit (--continue and --skip do, so they stay refused)
 //   - no push straight to trunk, no force-push to or deletion of it, no bare push from a branch whose
 //     upstream is trunk (it lands there under push.default=upstream)
 //   - in a repo whose mode is poc (../mode.mjs, AGENTS.md → Modes; only the mode file committed on
@@ -40,6 +41,10 @@ import {
 } from "./shell-parse.mjs";
 
 const WRITES_COMMITS = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am"]);
+// Every command above has both: they stop or undo an operation in progress and write no commit, so
+// refusing them could leave a checkout stuck mid-merge on trunk. `--skip` and `--continue` resume the
+// sequence and write the remaining commits, so they stay refused.
+const ENDS_OPERATION = new Set(["--abort", "--quit"]);
 const STASH_ACTIONS = new Set(["push", "save", "pop", "apply", "list", "show", "drop", "clear", "branch", "create", "store"]);
 const STASH_NEEDS_REF = new Set(["pop", "apply", "drop", "branch"]);
 const STASH_NEEDS_MESSAGE = new Set(["push", "store"]);
@@ -322,6 +327,12 @@ function stashReasons(rest, dir, state) {
   return stashReason(rest, args);
 }
 
+// Options end at `--`; a later token is a path or revision, never the flag.
+function endsOperation(rest) {
+  const end = rest.indexOf("--");
+  return (end === -1 ? rest : rest.slice(0, end)).some((a) => ENDS_OPERATION.has(a));
+}
+
 function checkGit(parsedGit, dir, state) {
   if (parsedGit.sub === "stash") {
     const reason = stashReasons(parsedGit.rest, dir, state);
@@ -336,7 +347,7 @@ function checkGit(parsedGit, dir, state) {
   const onTrunk = branch === trunk;
   const served = isServed(state, key);
 
-  if (WRITES_COMMITS.has(sub) && onTrunk && !isPoc(toplevel, trunk)) {
+  if (WRITES_COMMITS.has(sub) && onTrunk && !(sub !== "commit" && endsOperation(rest)) && !isPoc(toplevel, trunk)) {
     return `You are on ${branch}. Writing commits to trunk locally (${sub}) bypasses the PR gate: git switch -c <type>/<name> first, then open a PR.`;
   }
   if (sub === "push") return pushReason(rest, onTrunk, trunk, upstreamOf(dir, branch), () => isPoc(toplevel, trunk));
