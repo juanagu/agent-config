@@ -344,7 +344,8 @@ test("auditNpmProjects reports each lockfile by its path, with the root skipped 
 test("a nested package.json is covered only when its root lock lists it or the root's workspaces match it", async (t) => {
   const dir = freshDir(t);
   write(join(dir, "package.json"), JSON.stringify({ workspaces: ["apps/*", "libs/**"] }));
-  write(join(dir, "package-lock.json"), JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, "packages/locked": { version: "1.0.0" } } }));
+  const listed = Object.fromEntries(["packages/locked", "apps/web", "libs/a/b"].map((member) => [member, { version: "1.0.0" }]));
+  write(join(dir, "package-lock.json"), JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, ...listed } }));
   for (const member of ["packages/locked", "apps/web", "libs/a/b", "tools/stray", "apps/web/deep/extra"]) write(join(dir, member, "package.json"), WITH_DEPS);
   const rel = findNpmDirs(dir).map((d) => d.slice(dir.length + 1) || ".").sort();
   assert.deepEqual(rel, [".", "apps/web/deep/extra", "tools/stray"]);
@@ -353,6 +354,30 @@ test("a nested package.json is covered only when its root lock lists it or the r
   const lonely = freshDir(t);
   write(join(lonely, "tools", "package.json"), WITH_DEPS);
   assert.deepEqual(await auditNpmProjects(lonely), [{ path: "tools", skipped: "no package-lock.json (npm audit needs one)" }]);
+});
+
+test("a workspace member the root's lock doesn't list is its own skipped entry that says to run npm install", async (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "package.json"), JSON.stringify({ workspaces: ["apps/*"] }));
+  write(join(dir, "package-lock.json"), JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, "apps/web": { version: "1.0.0" } } }));
+  for (const member of ["apps/web", "apps/new"]) write(join(dir, member, "package.json"), WITH_DEPS);
+  const results = await auditNpmProjects(dir, { exec: () => ({ stdout: JSON.stringify(PROD_REPORT) }), sleep: noSleep });
+  assert.deepEqual(results.map((r) => r.path), [".", "apps/new"]);
+  assert.equal(results[0].source, "npm audit");
+  assert.match(results[1].skipped, /not in the root's package-lock\.json; run npm install/);
+});
+
+test("a workspaces field inside a folder a locked root covers is ignored, as npm ignores it", async (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "package.json"), JSON.stringify({ workspaces: ["apps/*"] }));
+  write(join(dir, "package-lock.json"), JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, "apps/web": { version: "1.0.0" } } }));
+  write(join(dir, "apps", "web", "package.json"), JSON.stringify({ dependencies: { x: "1.0.0" }, workspaces: ["inner/*"] }));
+  write(join(dir, "apps", "web", "inner", "pkg", "package.json"), WITH_DEPS);
+  assert.deepEqual(findNpmDirs(dir).map((d) => relative(dir, d) || "."), [".", "apps/web/inner/pkg"]);
+  const nested = freshDir(t);
+  write(join(nested, "package.json"), JSON.stringify({ workspaces: ["packages/*"] }));
+  write(join(nested, "packages", "a", "package.json"), JSON.stringify({ dependencies: { x: "1.0.0" } }));
+  assert.deepEqual(findNpmDirs(nested).map((d) => relative(nested, d) || "."), ["."], "an uncovered unlocked root still covers its members");
 });
 
 test("the shared skip list covers build output and virtualenvs, and an unreadable folder does not fail the walk", (t) => {
