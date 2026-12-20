@@ -1,7 +1,7 @@
 // templates/pre-push under sh in a throwaway repo: tag pushes skip, a branch push runs the
 // scripts only when it is the checked-out HEAD, a mixed push still runs them, and a new branch
-// that only touches CI-ignored paths skips unless its feature map is stale, a run by hand with no
-// arguments finishes with stdin open and runs every check, and a relative PRODUCER_DIR is found
+// that only touches CI-ignored paths skips unless its feature map is stale, a run by hand with
+// --manual finishes with stdin open and runs every check, and a relative PRODUCER_DIR is found
 // from the main clone and from a worktree elsewhere.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -68,10 +68,10 @@ const ignoreDocs = (text) => text.replace("CI_IGNORED=''", "CI_IGNORED='^docs/'"
 // A run takes about a second; the timeout only has to tell a hang from a slow, loaded machine.
 const HANG_TIMEOUT_MS = 30_000;
 
-function runByHand(dir, { subdir = ".", env = {} } = {}, timeoutMs = HANG_TIMEOUT_MS) {
+function runByHand(dir, { subdir = ".", env = {}, args = ["--manual"] } = {}, timeoutMs = HANG_TIMEOUT_MS) {
   return new Promise((resolve) => {
     const cwd = join(dir, subdir);
-    const child = spawn(sh, [join(dir, "pre-push")], { cwd, env: cleanGitEnv({ CI: "", ...env }) });
+    const child = spawn(sh, [join(dir, "pre-push"), ...args], { cwd, env: cleanGitEnv({ CI: "", ...env }) });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
@@ -95,7 +95,20 @@ async function assertRanEveryCheck(dir, options) {
   assert.equal(readFileSync(join(dir, "ran"), "utf8"), ALL_THREE, output);
 }
 
-pushTest("run by hand with no arguments, it finishes with stdin open and runs every check", {}, ({ dir }) => assertRanEveryCheck(dir));
+pushTest("run by hand with --manual, it finishes with stdin open and runs every check", {}, ({ dir }) => assertRanEveryCheck(dir));
+
+pushTest("with no arguments and nothing on stdin it fails closed and says how to run it by hand", {}, async ({ dir, ran }) => {
+  const { status, output } = await runByHand(dir, { args: [] });
+  assert.equal(status, 1, output);
+  assert.match(output, /pre-push --manual/);
+  assert.equal(ran(), false);
+});
+
+pushTest("a runner that drops git's arguments cannot turn a push of another branch into a manual run", {}, ({ dir, other, ran }) => {
+  const result = spawnSync(sh, ["pre-push"], { cwd: dir, input: `refs/heads/f ${other} refs/heads/f ${ZERO}\n`, encoding: "utf8", env: cleanGitEnv({ CI: "" }) });
+  assert.equal(result.status, 1);
+  assert.equal(ran(), false);
+});
 
 pushTest("run by hand, it runs every check even when only CI-ignored paths changed", { headFile: "docs/a.md", templateEdit: ignoreDocs }, ({ dir }) =>
   assertRanEveryCheck(dir),

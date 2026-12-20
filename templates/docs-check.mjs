@@ -4,15 +4,18 @@
 //   - A Markdown doc lists its code in its frontmatter, in the `code:` form a feature readme uses.
 //   - An archify diagram (its JSON, under a docs/ folder) cites it in each element's `sources`.
 // Fails on what is certainly wrong: a listed path that is gone, a picture missing or not made from its JSON.
+// With a base known, only for what the branch changed (the doc, its picture, a listed path it deleted or moved);
+// the same fault already on the base warns, so a doc broken on trunk doesn't fail every other branch's push.
+// A branch that changes how every doc is judged (this script, feature-map.mjs, a .gitattributes) owns every fault.
 // Warns on what needs reading: code that changed on this branch after its doc's last edit.
 // A path inside a git submodule can't be listed: the commit doesn't hold its files. List the submodule's folder.
 // Usage: node scripts/docs-check.mjs [--base <ref>]      checks the last commit, as a push sends it
 //        node scripts/docs-check.mjs --stamp <json>...   after exporting a PNG: records in it what it shows
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
-import { posix, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { posix, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 // The `code:` reader is feature-map.mjs's, so both read a doc's list the same way. Loaded so that a repo
 // missing it gets a message instead of a stack trace on every push.
 const featureMap = await import("./feature-map.mjs").catch(() => null);
@@ -127,16 +130,22 @@ function stamp(jsonPath) {
 }
 
 // files: the tracked paths. read(path): a file's bytes in the last commit. changedAfter(doc): the files this
-// branch changed after its last edit to that doc.
-export function checkDocs({ files, docs, diagrams, read, changedAfter }) {
+// branch changed after its last edit to that doc. changed: every file the branch changed, or null with no base.
+export function checkDocs({ files, docs, diagrams, read, changedAfter, changed = null }) {
   const tracked = new Set(files);
   const exists = (path) => path === "." || tracked.has(path) || files.some((file) => isUnder(file, path));
   const errors = [];
   const warnings = [];
+  const touched = (...paths) => paths.some((path) => changed.some((file) => isUnder(file, path)));
+  // owners: the paths whose change by this branch makes the fault its own.
+  const fault = (text, ...owners) => {
+    if (!changed || touched(...owners)) errors.push(text);
+    else warnings.push(`${text}; already on the base, not this push's to fix`);
+  };
 
   const compare = (doc, paths) => {
     const missing = paths.filter((path) => !exists(path));
-    if (missing.length) errors.push(`${doc} describes code the last commit doesn't have: ${missing.join(", ")}`);
+    if (missing.length) fault(`${doc} describes code the last commit doesn't have: ${missing.join(", ")}`, doc, ...missing);
     const stale = changedAfter(doc).filter((file) => paths.some((path) => path === "." || isUnder(file, path)));
     if (!stale.length) return;
     const more = stale.length > MAX_LISTED ? ` and ${stale.length - MAX_LISTED} more` : "";
@@ -154,14 +163,14 @@ export function checkDocs({ files, docs, diagrams, read, changedAfter }) {
     try {
       diagram = parseDiagram(read(file).toString("utf8"));
     } catch (error) {
-      errors.push(`${file} can't be read as JSON: ${error.message}`);
+      fault(`${file} can't be read as JSON: ${error.message}`, file);
       continue;
     }
     if (!diagram) continue;
     if (!RECORD.test(file)) compare(file, citedPaths(diagram));
     const png = pngOf(file);
-    if (!tracked.has(png)) errors.push(`${file} has no ${posix.basename(png)} beside it; export it and stamp it`);
-    else if (readStamp(read(png)) !== drawnHash(diagram)) errors.push(`${png} was not made from this version of ${posix.basename(file)}; export it again, then run docs-check.mjs --stamp ${file}`);
+    if (!tracked.has(png)) fault(`${file} has no ${posix.basename(png)} beside it; export it and stamp it`, file, png);
+    else if (readStamp(read(png)) !== drawnHash(diagram)) fault(`${png} was not made from this version of ${posix.basename(file)}; export it again, then run docs-check.mjs --stamp ${file}`, file, png);
   }
   return { errors, warnings };
 }
@@ -189,10 +198,19 @@ function grepHead(top, pattern, pathspecs) {
   return nulList(stdout).map((name) => name.slice("HEAD:".length));
 }
 
-function changesAfter(top, from) {
-  const diff = (commit) => nulList(gitOut(top, ["diff", "--name-only", "--no-renames", "-z", commit, "HEAD"]));
+// A change to what judges every doc (this script, the module it imports, LFS rules in a .gitattributes) can
+// break any doc, so the branch owns every fault, as with no base.
+function changesChecker(top, changed) {
+  const mine = (url) => relative(realpathSync(top), realpathSync(fileURLToPath(url))).split(sep).join("/");
+  const inputs = [mine(import.meta.url), mine(new URL("./feature-map.mjs", import.meta.url))];
+  return changed.some((file) => inputs.includes(file) || posix.basename(file) === ".gitattributes");
+}
+
+const diffFrom = (top, commit) => nulList(gitOut(top, ["diff", "--name-only", "--no-renames", "-z", commit, "HEAD"]));
+
+function changesAfter(top, from, onBranch) {
+  const diff = (commit) => diffFrom(top, commit);
   if (!from) return () => [];
-  const onBranch = diff(from);
   return (doc) => {
     // A merge that joins two edits to the doc isn't somebody re-reading it.
     const lastEdit = gitTry(top, ["rev-list", "-1", "--no-merges", `${from}..HEAD`, "--", doc]);
@@ -207,13 +225,16 @@ function check(top, base) {
   const docs = grepHead(top, "^code:", DOC_PATHS);
   const diagrams = grepHead(top, '"diagram_type"', DIAGRAM_PATHS);
   const from = baseCommit(top, base);
+  const diffed = from ? diffFrom(top, from) : null;
+  const changed = diffed && !changesChecker(top, diffed) ? diffed : null;
   const { errors, warnings } = checkDocs({
     files: nulList(gitOut(top, ["ls-tree", "-r", "-z", "--name-only", "HEAD"])),
     docs,
     diagrams,
     // --filters gives the picture itself where PNGs are in Git LFS, not its pointer.
     read: (path) => gitOut(top, ["cat-file", "--filters", `HEAD:${path}`]),
-    changedAfter: changesAfter(top, from),
+    changedAfter: changesAfter(top, from, diffed ?? []),
+    changed,
   });
   const lines = [
     ...errors.map((text) => `docs-check: ERROR ${text}`),
