@@ -22,6 +22,8 @@ const INSTALLER = join("scripts", "install.mjs");
 const packageJson = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
 
 scrubGitLocalEnv();
+// Internal channel to the installer, set below from --repo url#ref only: a value inherited from the shell is not a setting.
+delete process.env.AGENT_CONFIG_REF;
 
 try {
   const { dir: dirArg, repo: repoArg, passthrough } = parseBootstrapArgs(process.argv.slice(2), process.env);
@@ -62,12 +64,11 @@ function update(dir, { url }, home, { namedRef, repoNamed }) {
   if (repoNamed && !namedRef) clearSavedPinnedRef(answersFile(home), dir);
 }
 
-// A ref typed in --repo or set in AGENT_CONFIG_REF, else the one package.json pins, is never
+// A ref typed in --repo, else the one package.json pins, is never
 // switched to for the user. A saved pin that resolved wins over package.json's, and one on a
 // clone that moved on is already dropped.
-function refuseOtherBranchPin(dir, namedRef, { ref, source }) {
+function refuseOtherBranchPin(dir, namedRef, { source }) {
   if (namedRef) return refuseOtherBranch(dir, namedRef);
-  if (source === "env") return refuseOtherBranch(dir, ref, "AGENT_CONFIG_REF names");
   const packagePin = packagePinToEnforce(dir, source);
   if (packagePin) refuseOtherBranch(dir, packagePin, "package.json pins");
 }

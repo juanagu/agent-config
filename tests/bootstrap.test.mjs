@@ -329,7 +329,7 @@ test("a saved pin that resolved is not held against package.json's pin; with no 
   assert.equal(packagePinToEnforce(clone, plain.source), "stable", "with no saved pin the package.json pin still applies");
 });
 
-test("AGENT_CONFIG_REF in the environment is enforced like a --repo ref, even when package.json pins another", (t) => {
+test("an AGENT_CONFIG_REF inherited from the shell is ignored: nothing is refused and no pin is saved from it", (t) => {
   const upstream = makeFixtureClone(t);
   const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
   git("init", "-q", "-b", "main");
@@ -349,7 +349,11 @@ test("AGENT_CONFIG_REF in the environment is enforced like a --repo ref, even wh
   const clone = join(tmp, "clone");
   assert.equal(bootstrapInto(clone, {}).status, 0);
 
-  const refused = bootstrapInto(clone, { AGENT_CONFIG_REF: "v1" });
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /is on branch main, but AGENT_CONFIG_REF names v1.*switch --detach v1/);
+  const inherited = bootstrapInto(clone, { AGENT_CONFIG_REF: "v1" });
+  assert.equal(inherited.status, 0, inherited.stderr);
+  assert.doesNotMatch(inherited.stderr, /AGENT_CONFIG_REF/);
+  const fresh = bootstrapInto(join(tmp, "fresh"), { AGENT_CONFIG_REF: "v1" });
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.equal(bootstrapInto(join(tmp, "fresh"), {}).status, 0, "the next run is not refused either");
+  assert.equal(savedPinnedRef(answersFile(home), realpathSync(join(tmp, "fresh"))), null);
 });
