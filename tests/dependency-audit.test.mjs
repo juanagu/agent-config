@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 import { auditRepoSafely, guarded, parseArgs, resolveDirs, siblingRepos } from "../.agents/skills/dependency-audit/audit.mjs";
 import { dependabotAlerts, repoSlug } from "../.agents/skills/dependency-audit/dependabot.mjs";
 import { evaluatePin, latestSecurity } from "../.agents/skills/dependency-audit/node-runtime.mjs";
-import { auditNpm, fixKind, parseAuditOutput, runNpmAudit } from "../.agents/skills/dependency-audit/npm-audit.mjs";
+import { auditNpm, findingsFrom, fixKind, installedVersions, parseAuditOutput, runNpmAudit } from "../.agents/skills/dependency-audit/npm-audit.mjs";
 import { auditNpmProjects, findLockfileDirs, findNpmDirs } from "../.agents/skills/dependency-audit/npm-projects.mjs";
 import { dockerVersions, findPins, workflowVersions } from "../.agents/skills/dependency-audit/pins.mjs";
 import { freshDir } from "./support/fixture-clone.mjs";
@@ -76,6 +76,25 @@ test("fixKind: true is a patch or minor, a major is a major, an older version th
   assert.equal(fixKind({ name: "next", version: "16.0.4", isSemVerMajor: false }, LOCK), "patch-minor");
 });
 
+test("fixKind judges the top-level copy, and nested copies only when there is none", () => {
+  const nested = { packages: { "": {}, "node_modules/a/node_modules/semver": { version: "7.5.0" }, "node_modules/b/node_modules/semver": { version: "6.3.0" }, "node_modules/only-nested/node_modules/x": { version: "3.0.0" } } };
+  assert.equal(fixKind({ name: "x", version: "2.0.0", isSemVerMajor: true }, nested), "downgrade", "installed only nested");
+  assert.equal(fixKind({ name: "semver", version: "7.5.4", isSemVerMajor: false }, nested), "patch-minor");
+  assert.equal(fixKind({ name: "semver", version: "6.4.0", isSemVerMajor: true }, nested), "major", "one nested copy is older, so it is a move forward for it");
+  assert.equal(fixKind({ name: "semver", version: "5.0.0", isSemVerMajor: true }, nested), "downgrade");
+  assert.equal(fixKind({ name: "absent", version: "1.0.0", isSemVerMajor: true }, nested), "major");
+  const topAndNested = { packages: { "node_modules/semver": { version: "7.6.0" }, "node_modules/x/node_modules/semver": { version: "5.7.2" } } };
+  assert.equal(fixKind({ name: "semver", version: "6.3.1", isSemVerMajor: true }, topAndNested), "downgrade", "an older nested copy says nothing about the top-level move");
+  assert.equal(installedVersions(nested, "semver").length, 2);
+  assert.deepEqual(installedVersions({ packages: { "node_modules/s": { version: "1.0.0" }, "node_modules/p/node_modules/s": { version: "2.0.0" } } }, "s"), ["1.0.0", "2.0.0"]);
+});
+
+test("findingsFrom lists every installed version, so a vulnerable nested copy is not hidden by a patched top-level one", () => {
+  const lock = { packages: { "node_modules/semver": { version: "7.6.0" }, "node_modules/x/node_modules/semver": { version: "5.7.2" } } };
+  const report = { vulnerabilities: { semver: { name: "semver", severity: "high", via: [{ title: "t", url: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc", severity: "high", range: "<6.0.0" }], fixAvailable: true } } };
+  assert.deepEqual(findingsFrom(report, lock, new Set(["semver"]))[0].installed, ["7.6.0", "5.7.2"]);
+});
+
 test("auditNpm splits production from dev and triages each finding", async (t) => {
   const dir = repoWithLock(t);
   const exec = (_, args) => ({ stdout: JSON.stringify(args.includes("--omit=dev") ? PROD_REPORT : REPORT) });
@@ -84,7 +103,7 @@ test("auditNpm splits production from dev and triages each finding", async (t) =
   const by = Object.fromEntries(result.findings.map((f) => [f.package, f]));
   assert.deepEqual([by.next.scope, by.next.fix, by.next.advisories[0].ghsa], ["production", "patch-minor", "GHSA-1111-2222-3333"]);
   assert.deepEqual([by["eslint-config-next"].scope, by["eslint-config-next"].fix], ["dev", "downgrade"]);
-  assert.deepEqual([by.vitest.scope, by.vitest.fix, by.vitest.installed], ["dev", "major", "2.1.4"]);
+  assert.deepEqual([by.vitest.scope, by.vitest.fix, by.vitest.installed], ["dev", "major", ["2.1.4"]]);
 });
 
 test("auditNpm falls back to the lockfile's versions when the endpoint stays down, and says so", async (t) => {
@@ -217,6 +236,11 @@ test("a matrix reference resolves from its own job's matrix, never from another 
   assert.deepEqual(workflowVersions(workflow), ["20", "22", "${{ matrix.node }}", "24"]);
 });
 
+test("a matrix keyed node-version is filtered by its exclude like any other key", () => {
+  const workflow = ["jobs:", "  test:", "    strategy:", "      matrix:", "        node-version: [18, 20, 22]", "        exclude:", "          - node-version: 18", "    steps:", "      - with:", "          node-version: ${{ matrix.node-version }}"].join("\n");
+  assert.deepEqual(workflowVersions(workflow), ["20", "22"]);
+});
+
 test("dockerVersions fills FROM node:${ARG} from the file's ARG defaults", () => {
   const dockerfile = [
     "ARG NODE_VERSION=22.11",
@@ -227,6 +251,32 @@ test("dockerVersions fills FROM node:${ARG} from the file's ARG defaults", () =>
     "FROM node:${UNSET}",
   ].join("\n");
   assert.deepEqual(dockerVersions(dockerfile), ["22.11-alpine", "22.11", "20-slim", "${UNSET}"]);
+});
+
+test("a matrix's include entries are pins and an exclude entry naming only that key removes the version", () => {
+  const workflow = (matrix) => ["jobs:", "  test:", "    strategy:", "      matrix:", ...matrix.map((line) => `        ${line}`), "    steps:", "      - with:", "          node-version: ${{ matrix.node }}"].join("\n");
+  const include = ["node: [20, 22]", "os: [linux]", "include:", "  - node: 24", "    os: windows", "  - os: mac", "    experimental: true"];
+  assert.deepEqual(workflowVersions(workflow(include)), ["20", "22", "24"]);
+  const includeOnly = ["include:", "  - node: 24", "  - node: '25'"];
+  assert.deepEqual(workflowVersions(workflow(includeOnly)), ["24", "25"]);
+  const exclude = ["node: [18, 20, 22]", "os: [linux, windows]", "exclude:", "  - node: 18", "  - node: 20", "    os: windows"];
+  assert.deepEqual(workflowVersions(workflow(exclude)), ["20", "22"], "an exclude of one combination keeps the version, one of the whole version drops it");
+  assert.deepEqual(workflowVersions(workflow(["node: [20]", "exclude:", "  - os: linux"])), ["20"]);
+});
+
+test("dockerVersions resolves ARGs as Docker does: only those before the first FROM reach a FROM", () => {
+  const dockerfile = [
+    "ARG NODE_VERSION=20",
+    "ARG NODE_VERSION=22.11",
+    "FROM node:${NODE_VERSION} AS build",
+    "ARG NODE_VERSION",
+    "ARG STAGE_ONLY=18",
+    "FROM node:${STAGE_ONLY}",
+    "ARG LATE=21",
+    "FROM node:$LATE-slim",
+    "FROM node:${NODE_VERSION}-alpine",
+  ].join("\n");
+  assert.deepEqual(dockerVersions(dockerfile), ["22.11", "${STAGE_ONLY}", "$LATE-slim", "22.11-alpine"]);
 });
 
 test("findPins reads Dockerfiles, workflow node-version, .nvmrc and engines, once per file and version", (t) => {
@@ -344,7 +394,8 @@ test("auditNpmProjects reports each lockfile by its path, with the root skipped 
 test("a nested package.json is covered only when its root lock lists it or the root's workspaces match it", async (t) => {
   const dir = freshDir(t);
   write(join(dir, "package.json"), JSON.stringify({ workspaces: ["apps/*", "libs/**"] }));
-  write(join(dir, "package-lock.json"), JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, "packages/locked": { version: "1.0.0" } } }));
+  const listed = Object.fromEntries(["packages/locked", "apps/web", "libs/a/b"].map((member) => [member, { version: "1.0.0" }]));
+  write(join(dir, "package-lock.json"), JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, ...listed } }));
   for (const member of ["packages/locked", "apps/web", "libs/a/b", "tools/stray", "apps/web/deep/extra"]) write(join(dir, member, "package.json"), WITH_DEPS);
   const rel = findNpmDirs(dir).map((d) => d.slice(dir.length + 1) || ".").sort();
   assert.deepEqual(rel, [".", "apps/web/deep/extra", "tools/stray"]);
@@ -353,6 +404,30 @@ test("a nested package.json is covered only when its root lock lists it or the r
   const lonely = freshDir(t);
   write(join(lonely, "tools", "package.json"), WITH_DEPS);
   assert.deepEqual(await auditNpmProjects(lonely), [{ path: "tools", skipped: "no package-lock.json (npm audit needs one)" }]);
+});
+
+test("a workspace member the root's lock doesn't list is its own skipped entry that says to run npm install", async (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "package.json"), JSON.stringify({ workspaces: ["apps/*"] }));
+  write(join(dir, "package-lock.json"), JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, "apps/web": { version: "1.0.0" } } }));
+  for (const member of ["apps/web", "apps/new"]) write(join(dir, member, "package.json"), WITH_DEPS);
+  const results = await auditNpmProjects(dir, { exec: () => ({ stdout: JSON.stringify(PROD_REPORT) }), sleep: noSleep });
+  assert.deepEqual(results.map((r) => r.path), [".", "apps/new"]);
+  assert.equal(results[0].source, "npm audit");
+  assert.match(results[1].skipped, /not in the root's package-lock\.json; run npm install/);
+});
+
+test("a workspaces field inside a folder a locked root covers is ignored, as npm ignores it", async (t) => {
+  const dir = freshDir(t);
+  write(join(dir, "package.json"), JSON.stringify({ workspaces: ["apps/*"] }));
+  write(join(dir, "package-lock.json"), JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, "apps/web": { version: "1.0.0" } } }));
+  write(join(dir, "apps", "web", "package.json"), JSON.stringify({ dependencies: { x: "1.0.0" }, workspaces: ["inner/*"] }));
+  write(join(dir, "apps", "web", "inner", "pkg", "package.json"), WITH_DEPS);
+  assert.deepEqual(findNpmDirs(dir).map((d) => relative(dir, d) || "."), [".", "apps/web/inner/pkg"]);
+  const nested = freshDir(t);
+  write(join(nested, "package.json"), JSON.stringify({ workspaces: ["packages/*"] }));
+  write(join(nested, "packages", "a", "package.json"), JSON.stringify({ dependencies: { x: "1.0.0" } }));
+  assert.deepEqual(findNpmDirs(nested).map((d) => relative(nested, d) || "."), ["."], "an uncovered unlocked root still covers its members");
 });
 
 test("the shared skip list covers build output and virtualenvs, and an unreadable folder does not fail the walk", (t) => {
