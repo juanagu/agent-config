@@ -18,7 +18,9 @@ The user wants a session, started in a project, that picks up issues and fixes t
 - Merging follows each repo's own `.agents/mode.json` and `merge-gate` (ADR 0010): merge autonomy where granted, the PR left for the user where not, and in enterprise mode a stop at the merge for a human's approval.
 - Its state (the last message read, the messages it posted, the labels it added) lives in `~/.config/agent-config/guardian/`, outside every repo. It skips its own posts, which carry the user's id, and refuses a ready label its own record lists.
 - A PR closed without merging puts its issue back to the user (`needs-user`), so no round rebuilds it.
-- A PR that changes the guardian's own rules is the user's to merge, like any change to who may merge (ADR 0010).
+- A PR that changes the guardian's or guardian-setup's rules is the user's to merge, like any change to who may merge (ADR 0010).
+- In a channel shared outside the company, replies about a private repo say only that it was filed, worked or fixed, never its link or what changed; a report whose repo is unclear goes to a private repo.
+- A first round starts after the channel's latest message, so the guardian never answers the history.
 
 ## Alternatives
 
