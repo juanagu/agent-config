@@ -15,7 +15,7 @@
     "expo-updates": "~0.28.0",
     "react": "19.0.0",
     "react-native": "0.79.0",
-    "zod": "^4.6.6",
+    "zod": "4.6.7",
     "zustand": "5.0.0"
   }
 }
