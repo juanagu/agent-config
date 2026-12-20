@@ -13,9 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // Loaded when the hook runs, so a missing file cannot crash a session; the notice says which one.
 const notices = await import("../sibling-notice.mjs").catch(() => null);
 const stamps = await notices?.loadSibling("../../skills/dependency-audit/stamp.mjs", import.meta.url);
-const answers = await notices?.loadSibling("../session-answer.mjs", import.meta.url);
-const shared = answers?.module;
-const brokenInstall = notices ? notices.noticeFor([stamps, answers]) : "";
+const brokenInstall = notices ? notices.noticeFor([stamps]) : "";
 
 export const NUDGE = "The weekly dependency audit is due: tell the user, and run the dependency-audit skill unless they say not now (it records the run when it finishes).";
 
@@ -29,8 +27,8 @@ export function isDue(stampText, now = Date.now()) {
 }
 
 export function answer(tool, due) {
-  if (!due || !shared) return "";
-  return shared.answerFor(tool, NUDGE);
+  if (!due || !notices) return "";
+  return notices.answerFor(tool, NUDGE);
 }
 
 // A missing file means the audit never ran here. Any other read error stays silent: a nudge the
@@ -44,10 +42,10 @@ function readStamp(path) {
 }
 
 export async function run(argv = process.argv.slice(2), env = process.env, now = Date.now()) {
-  if (brokenInstall) return brokenInstall;
+  if (brokenInstall) return notices.answerFor(notices.toolArg(argv), brokenInstall);
   const stamp = readStamp(stamps.module.stampPath(env));
   if (!stamp) return "";
-  return answer(shared.toolArg(argv), isDue(stamp.text, now));
+  return answer(notices.toolArg(argv), isDue(stamp.text, now));
 }
 
 if (notices?.invokedDirectly(import.meta.url)) {

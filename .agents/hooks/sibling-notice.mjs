@@ -1,5 +1,6 @@
-// What the session-start nudges share for a broken install: loading a sibling file without crashing,
-// the one-line notice when it is missing, and whether a script was run directly. It imports nothing
+// What the session-start nudges share: how each tool takes text into the session's context, which tool
+// was asked for, loading a sibling file without crashing, the one-line notice when it is missing, and
+// whether a script was run directly. It imports nothing
 // from the nudges' other siblings, so it is the last file they depend on. A copy of a hook without
 // this file prints nothing, since a script cannot tell it was run without it.
 import { realpathSync } from "node:fs";
@@ -15,7 +16,22 @@ export async function loadSibling(specifier, baseUrl) {
   }
 }
 
-// Plain text: the one form every tool shows from a session-start hook, with or without its JSON dialect.
+// How each tool takes text into the session's context at start (docs/compatibility.md). Some tools read
+// only their JSON form, so the notice goes through the same map as the nudges' own text.
+const ANSWERS = {
+  claude: (text) => text,
+  cursor: (text) => JSON.stringify({ additional_context: text }),
+  copilot: (text) => JSON.stringify({ additionalContext: text }),
+  antigravity: (text) => JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }),
+};
+
+export const answerFor = (tool, text) => (ANSWERS[tool] ?? ANSWERS.claude)(text);
+
+export function toolArg(argv) {
+  const at = argv.indexOf("--tool");
+  return at === -1 ? "claude" : argv[at + 1];
+}
+
 export const missingNotice = (files) =>
   `agent-config's session nudges could not load ${files.join(", ")}: re-run the installer (node scripts/install.mjs --update, from the agent-config clone).`;
 

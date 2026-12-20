@@ -13,15 +13,12 @@ import { homedir } from "node:os";
 
 export const DEFAULT_MIN_FREE_GB = 20;
 const GB = 1024 ** 3;
-// Loaded when the hook runs, so a missing file cannot crash a session. Only the shared answer file
-// is announced when missing: the stamp only decorates the text and disk-space.mjs has an inline
-// fallback, so their absence loses nothing the user needs to be told.
+// Loaded when the hook runs, so a missing file cannot crash a session. Neither is announced when
+// missing: the stamp only decorates the text and disk-space.mjs has an inline fallback, so their
+// absence loses nothing the user needs to be told.
 const notices = await import("../sibling-notice.mjs").catch(() => null);
 const stampModule = (await notices?.loadSibling("../../skills/docker-reclaim/stamp.mjs", import.meta.url))?.module ?? null;
 const spaceModule = (await notices?.loadSibling("../../skills/docker-reclaim/disk-space.mjs", import.meta.url))?.module ?? null;
-const answers = await notices?.loadSibling("../session-answer.mjs", import.meta.url);
-const shared = answers?.module;
-const brokenInstall = notices ? notices.noticeFor([answers]) : "";
 
 export const nudgeText = (freeGb, lastPrune = null, drive = "home drive") =>
   `The ${drive} has only ${freeGb.toFixed(1)} GB free${lastPrune ? ` (last docker prune: ${lastPrune})` : ""}: tell the user how much is free. If Docker is installed, run the docker-reclaim skill's report (it shows the last prune date); prune only when Docker's images or build cache are what holds the space, and never delete volumes. The prune refuses to run again within 24 hours: then, on Windows, remind the user of the skill's compact step (their elevated shell) instead.`;
@@ -42,8 +39,8 @@ export function validStamp(stampText, now = Date.now()) {
 }
 
 export function answer(tool, freeGb, minGb = DEFAULT_MIN_FREE_GB, lastPrune = null, drive = "home drive") {
-  if (!(freeGb < minGb) || !shared) return "";
-  return shared.answerFor(tool, nudgeText(freeGb, lastPrune, drive));
+  if (!(freeGb < minGb) || !notices) return "";
+  return notices.answerFor(tool, nudgeText(freeGb, lastPrune, drive));
 }
 
 // Without the shared module the home drive is still measured, so only the moved-image check goes.
@@ -77,10 +74,9 @@ function readStamp(env, home) {
 }
 
 export function run(argv = process.argv.slice(2), env = process.env, stat = statfsSync, home = homedir(), now = Date.now(), readText = (path) => readFileSync(path, "utf8"), platform = process.platform) {
-  if (brokenInstall) return brokenInstall;
   const stamp = stampModule ? readStamp(env, home) : null;
   const low = lowestDrive(env, home, stat, readText, platform);
-  return answer(shared.toolArg(argv), low.freeGb, minFreeGb(env), validStamp(stamp, now), low.name);
+  return answer(notices.toolArg(argv), low.freeGb, minFreeGb(env), validStamp(stamp, now), low.name);
 }
 
 if (notices?.invokedDirectly(import.meta.url)) {

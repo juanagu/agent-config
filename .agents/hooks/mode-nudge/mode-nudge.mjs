@@ -12,10 +12,8 @@ const GIT_BUDGET_MS = 4000;
 // Loaded when the hook runs, so a missing file cannot crash a session; the notice says which one.
 const notices = await import("../sibling-notice.mjs").catch(() => null);
 const modeFile = await notices?.loadSibling("../mode.mjs", import.meta.url);
-const answers = await notices?.loadSibling("../session-answer.mjs", import.meta.url);
 const modes = modeFile?.module;
-const shared = answers?.module;
-const brokenInstall = notices ? notices.noticeFor([modeFile, answers]) : "";
+const brokenInstall = notices ? notices.noticeFor([modeFile]) : "";
 
 const RULES = {
   poc: "follow the poc column of AGENTS.md → Modes where it relaxes a rule (commits and pushes on trunk are allowed, force-pushing or deleting trunk is not). If the project now has real users or real data, tell the user it has outgrown poc",
@@ -65,9 +63,9 @@ export function describe(start, env) {
 
 // The folder comes from the payload, then CLAUDE_PROJECT_DIR, then the process's own.
 export function run(argv = process.argv.slice(2), env = process.env, cwd = process.cwd(), payload = null) {
-  if (brokenInstall) return brokenInstall;
+  if (brokenInstall) return notices.answerFor(notices.toolArg(argv), brokenInstall);
   const text = describe(payloadFolder(payload) || env.CLAUDE_PROJECT_DIR || cwd, env);
-  return text ? shared.answerFor(shared.toolArg(argv), text) : "";
+  return text ? notices.answerFor(notices.toolArg(argv), text) : "";
 }
 
 if (notices?.invokedDirectly(import.meta.url)) {

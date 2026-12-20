@@ -109,25 +109,29 @@ function runLoneCopy(name, tool = "claude", keep = ["sibling-notice.mjs"]) {
   return spawnSync(process.execPath, [join(root, "hooks", name, `${name}.mjs`), "--tool", tool], { encoding: "utf8", env: { ...process.env, AGENT_CONFIG_DISK_MIN_GB: "100000000" }, timeout: 10_000 });
 }
 
-test("each nudge, missing its sibling files, exits 0 and prints one plain notice naming them and the installer", () => {
+test("the audit and mode nudges, missing a sibling file, exits 0 and prints one plain notice naming them and the installer", () => {
   const expected = {
-    "disk-nudge": /could not load session-answer\.mjs: re-run the installer \(node scripts\/install\.mjs --update/,
-    "audit-nudge": /could not load stamp\.mjs, session-answer\.mjs: re-run the installer/,
-    "mode-nudge": /could not load mode\.mjs, session-answer\.mjs: re-run the installer/,
+    "audit-nudge": /could not load stamp\.mjs: re-run the installer \(node scripts\/install\.mjs --update/,
+    "mode-nudge": /could not load mode\.mjs: re-run the installer/,
+  };
+  const forms = {
+    claude: (out) => out,
+    cursor: (out) => JSON.parse(out).additional_context,
+    copilot: (out) => JSON.parse(out).additionalContext,
+    antigravity: (out) => JSON.parse(out).injectSteps[0].systemMessage.systemMessage,
   };
   for (const [name, pattern] of Object.entries(expected)) {
-    for (const tool of ["claude", "cursor"]) {
+    for (const [tool, text] of Object.entries(forms)) {
       const result = runLoneCopy(name, tool);
-      assert.equal(result.status, 0, name);
-      assert.match(result.stdout, pattern, name);
-      assert.equal(result.stdout.trim().split("\n").length, 1, `${name}: one line`);
-      assert.doesNotMatch(result.stdout, /^\{/, `${name}: plain text, not a tool's JSON`);
+      assert.equal(result.status, 0, `${name} ${tool}`);
+      assert.equal(result.stdout.trim().split("\n").length, 1, `${name} ${tool}: one line`);
+      assert.match(text(result.stdout.trim()), pattern, `${name} ${tool}`);
     }
   }
 });
 
-test("with the answer file present, a missing stamp or disk-space file stays silent about itself", () => {
-  const result = runLoneCopy("disk-nudge", "claude", ["sibling-notice.mjs", "session-answer.mjs"]);
+test("a missing stamp or disk-space file stays silent about itself", () => {
+  const result = runLoneCopy("disk-nudge", "claude");
   assert.equal(result.status, 0);
   assert.doesNotMatch(result.stdout, /could not load/);
   assert.match(result.stdout, /home drive has only/);
@@ -172,7 +176,6 @@ test("without the disk-space module the home drive is still measured, so the war
   const root = mkdtempSync(join(tmpdir(), "no-space-module-"));
   mkdirSync(join(root, "hooks", "disk-nudge"), { recursive: true });
   copyFileSync(HOOK, join(root, "hooks", "disk-nudge", "disk-nudge.mjs"));
-  copyFileSync(join(repoDir, ".agents", "hooks", "session-answer.mjs"), join(root, "hooks", "session-answer.mjs"));
   copyFileSync(join(repoDir, ".agents", "hooks", "sibling-notice.mjs"), join(root, "hooks", "sibling-notice.mjs"));
   const result = spawnSync(process.execPath, [join(root, "hooks", "disk-nudge", "disk-nudge.mjs"), "--tool", "claude"], { encoding: "utf8", env: { ...process.env, AGENT_CONFIG_DISK_MIN_GB: "100000000" }, timeout: 10_000 });
   assert.equal(result.status, 0);

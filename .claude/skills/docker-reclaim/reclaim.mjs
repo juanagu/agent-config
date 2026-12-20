@@ -341,7 +341,7 @@ export function main(argv, deps = realDeps()) {
   return compact(deps);
 }
 
-// Duplicated from .agents/hooks/session-answer.mjs: this skill folder is copied or linked on its own, so it cannot import from the hooks folder.
+// Duplicated from .agents/hooks/sibling-notice.mjs: this skill folder is copied or linked on its own, so it cannot import from the hooks folder.
 function invokedDirectly() {
   if (!process.argv[1]) return false;
   try {
