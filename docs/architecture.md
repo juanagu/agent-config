@@ -14,7 +14,7 @@ agent-config/
 │   ├── skills/<name>/        skills, Agent Skills standard (canonical copy)
 │   ├── hooks/git-guard/      the git guard: core + one adapter per tool
 │   ├── hooks/audit-nudge/    the weekly dependency-audit reminder (session start)
-│   ├── hooks/disk-nudge/     the low-disk-space warning (session start; session-answer.mjs beside it is shared with the other nudges)
+│   ├── hooks/disk-nudge/     the low-disk-space warning (session start; sibling-notice.mjs beside it is shared with the other nudges)
 │   ├── hooks/mode-nudge/     names a poc or enterprise project's mode (session start)
 │   ├── hooks/mode.mjs        resolves the mode (AGENTS.md, Modes) for the guard, the mode nudge and the installer
 │   ├── hooks.json            Antigravity CLI hook registration    (generated)
