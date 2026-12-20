@@ -10,8 +10,8 @@ test("free bytes are the blocks available to a user times the block size", () =>
 });
 
 test("the settings store is under APPDATA, or the home's Roaming folder without it", () => {
-  assert.equal(settingsStorePath({ APPDATA: "A" }, "/h"), join("A", "Docker", "settings-store.json"));
-  assert.equal(settingsStorePath({}, "/h"), join("/h", "AppData", "Roaming", "Docker", "settings-store.json"));
+  assert.equal(settingsStorePath({ APPDATA: "A" }, "/h", undefined, "win32"), join("A", "Docker", "settings-store.json"));
+  assert.equal(settingsStorePath({}, "/h", undefined, "win32"), join("/h", "AppData", "Roaming", "Docker", "settings-store.json"));
 });
 
 test("the configured disk image folder comes from the settings file, and anything unreadable means the default", () => {
@@ -35,4 +35,22 @@ test("settings.json, Docker Desktop 4.34 and earlier, is read when settings-stor
 test("the keys are searched by priority, not by their order in the file", () => {
   const text = JSON.stringify({ DataFolder: "E:\\Data", customWslDistroDir: "D:\\Wsl" });
   assert.equal(configuredDiskDir({}, "/h", () => text), "D:\\Wsl");
+});
+
+test("the settings store sits where each platform's Docker Desktop keeps it", () => {
+  assert.equal(settingsStorePath({}, "/Users/me", "settings.json", "darwin"), join("/Users/me", "Library", "Group Containers", "group.com.docker", "settings.json"));
+  assert.equal(settingsStorePath({}, "/home/me", "settings-store.json", "linux"), join("/home/me", ".docker", "desktop", "settings-store.json"));
+  assert.equal(settingsStorePath({ APPDATA: "A" }, "/h", "settings-store.json", "win32"), join("A", "Docker", "settings-store.json"));
+});
+
+test("on macOS the image folder comes from settings-store.json, else settings.json, else the default (null)", () => {
+  const files = (contents) => (path) => {
+    const name = Object.keys(contents).find((file) => path.endsWith(file));
+    if (!name) throw new Error("ENOENT");
+    return contents[name];
+  };
+  const store = JSON.stringify({ DataFolder: "/Volumes/Ext/Docker" });
+  assert.equal(configuredDiskDir({}, "/Users/me", files({ "settings-store.json": store }), "darwin"), "/Volumes/Ext/Docker");
+  assert.equal(configuredDiskDir({}, "/Users/me", files({ "settings.json": store }), "darwin"), "/Volumes/Ext/Docker");
+  assert.equal(configuredDiskDir({}, "/Users/me", files({}), "darwin"), null);
 });

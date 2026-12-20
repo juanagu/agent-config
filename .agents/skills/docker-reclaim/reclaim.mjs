@@ -11,7 +11,7 @@
 // because compacting a Windows disk needs an elevated shell an agent cannot open. Node built-ins only.
 import { existsSync, readFileSync, realpathSync, statSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, parse, resolve, win32 } from "node:path";
+import { isAbsolute, join, parse, resolve, sep, win32 } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { configuredDiskDir, freeBytes } from "./disk-space.mjs";
@@ -49,7 +49,7 @@ const diskFilesUnder = (base) => [join(base, "disk", "docker_data.vhdx"), join(b
 // Docker Desktop's disk images on Windows; whichever exist are what grows and what compact shrinks.
 // A location set in Docker Desktop comes first (it may hold the files directly or in DockerDesktopWSL), then the default.
 export const vhdxCandidates = (env, home = homedir(), readText) => {
-  const moved = configuredDiskDir(env, home, readText);
+  const moved = configuredDiskDir(env, home, readText, "win32");
   const bases = moved ? [moved, join(moved, "DockerDesktopWSL")] : [];
   bases.push(join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "Docker", "wsl"));
   return bases.flatMap(diskFilesUnder);
@@ -171,11 +171,20 @@ function vhdxLines(deps, df) {
 
 // The drive holding a disk image moved off the home drive is the one that fills up.
 function imageDriveLines(deps) {
-  if (deps.platform !== "win32") return [];
-  // win32 paths on purpose: drive letters are only a root there, whatever runs this.
-  const root = (path) => win32.parse(path).root.toLowerCase();
-  const folder = existingDisks(deps).map((path) => win32.dirname(path)).find((dir) => root(dir) !== root(deps.home));
-  return folder ? [`Free space on ${win32.parse(folder).root} (holds the disk image): ${formatGb(freeBytes(folder, deps.statfs))}`] : [];
+  if (deps.platform === "win32") {
+    // win32 paths on purpose: drive letters are only a root there, whatever runs this.
+    const root = (path) => win32.parse(path).root.toLowerCase();
+    const folder = existingDisks(deps).map((path) => win32.dirname(path)).find((dir) => root(dir) !== root(deps.home));
+    return folder ? [`Free space on ${win32.parse(folder).root} (holds the disk image): ${formatGb(freeBytes(folder, deps.statfs))}`] : [];
+  }
+  // macOS and Linux: a folder outside the home directory is another volume.
+  const folder = configuredDiskDir(deps.env, deps.home, deps.readText, deps.platform);
+  if (!folder || !isAbsolute(folder) || folder === deps.home || folder.startsWith(join(deps.home, sep))) return [];
+  try {
+    return [`Free space on ${folder} (holds the disk image): ${formatGb(freeBytes(folder, deps.statfs))}`];
+  } catch {
+    return [`Free space on ${folder} (holds the disk image): unknown, the folder cannot be read.`];
+  }
 }
 
 export function report(deps) {

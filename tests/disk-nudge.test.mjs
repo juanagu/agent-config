@@ -150,3 +150,10 @@ test("without the disk-space module the home drive is still measured, so the war
   assert.equal(result.status, 0);
   assert.match(result.stdout, /home drive has only/);
 });
+
+test("on macOS the drive holding a moved Docker disk image nudges too", () => {
+  const moved = JSON.stringify({ DataFolder: "/Volumes/Ext/Docker" });
+  const stat = statByPath({ "/Users/me": 300, "/Volumes/Ext/Docker": 3 });
+  assert.match(run(["--tool", "claude"], {}, stat, "/Users/me", NOW, () => moved, "darwin"), /drive holding Docker's disk image \(\/Volumes\/Ext\/Docker\) has only 3\.0 GB/);
+  assert.equal(run(["--tool", "claude"], {}, stat, "/Users/me", NOW, () => { throw new Error("ENOENT"); }, "darwin"), "");
+});

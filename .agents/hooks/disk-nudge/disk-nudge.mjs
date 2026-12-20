@@ -2,7 +2,7 @@
 // Session-start hook: when the drive holding the home directory is low on free space, tells the
 // agent to say so and to look at Docker; otherwise prints nothing. It checks the home drive and the
 // drive holding Docker Desktop's disk image when the user moved it. It reads free space (statfs),
-// Docker Desktop's settings file and one local date, and nothing else: no docker call, no network,
+// Docker Desktop's settings file (Windows, macOS and Linux) and one local date, and nothing else: no docker call, no network,
 // never stdin, always exit 0, so it can neither fail nor slow a session. It fires on every new
 // session while a drive is low (Claude Code: matcher `startup`, not resume, clear or compact); the
 // prune stamp only supplies the date shown in the text, never silences it.
@@ -52,8 +52,8 @@ export function freeGbAt(path, stat = statfsSync, space = spaceModule) {
 
 // The emptiest of the home drive and the drive holding a moved Docker disk image; a folder that
 // cannot be read is skipped, since the nudge must never fail a session.
-export function lowestDrive(env, home, stat, readText) {
-  const imageDir = spaceModule?.configuredDiskDir(env, home, readText) ?? null;
+export function lowestDrive(env, home, stat, readText, platform = process.platform) {
+  const imageDir = spaceModule?.configuredDiskDir(env, home, readText, platform) ?? null;
   const drives = [{ name: "home drive", path: home }, ...(imageDir ? [{ name: `drive holding Docker's disk image (${imageDir})`, path: imageDir }] : [])];
   const measured = drives.flatMap(({ name, path }) => {
     try {
@@ -73,9 +73,9 @@ function readStamp(env, home) {
   }
 }
 
-export function run(argv = process.argv.slice(2), env = process.env, stat = statfsSync, home = homedir(), now = Date.now(), readText = (path) => readFileSync(path, "utf8")) {
+export function run(argv = process.argv.slice(2), env = process.env, stat = statfsSync, home = homedir(), now = Date.now(), readText = (path) => readFileSync(path, "utf8"), platform = process.platform) {
   const stamp = stampModule ? readStamp(env, home) : null;
-  const low = lowestDrive(env, home, stat, readText);
+  const low = lowestDrive(env, home, stat, readText, platform);
   return answer(shared?.toolArg(argv), low.freeGb, minFreeGb(env), validStamp(stamp, now), low.name);
 }
 

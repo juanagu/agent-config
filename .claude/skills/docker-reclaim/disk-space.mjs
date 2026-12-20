@@ -7,7 +7,8 @@ import { join } from "node:path";
 
 // Docker Desktop's "Disk image location" setting, in priority order, compared case-insensitively
 // (casing differs between versions). Docker's docs do not name the keys: unverified against an
-// installed Docker Desktop, taken from community reports.
+// installed Docker Desktop (a macOS settings file with the image in its default place holds no
+// such key), taken from community reports.
 const LOCATION_KEYS = ["customwsldistrodir", "datafolder"];
 // settings-store.json replaced settings.json after Docker Desktop 4.34.
 const SETTINGS_FILES = ["settings-store.json", "settings.json"];
@@ -17,7 +18,11 @@ export function freeBytes(path, statfs = statfsSync) {
   return info.bavail * info.bsize;
 }
 
-export function settingsStorePath(env = process.env, home = homedir(), file = SETTINGS_FILES[0]) {
+// Where Docker Desktop keeps its settings: Windows under APPDATA, macOS in its group container,
+// Linux under ~/.docker/desktop.
+export function settingsStorePath(env = process.env, home = homedir(), file = SETTINGS_FILES[0], platform = process.platform) {
+  if (platform === "darwin") return join(home, "Library", "Group Containers", "group.com.docker", file);
+  if (platform === "linux") return join(home, ".docker", "desktop", file);
   return join(env.APPDATA ?? join(home, "AppData", "Roaming"), "Docker", file);
 }
 
@@ -28,10 +33,10 @@ function locationIn(settings) {
 }
 
 // The folder the user moved the disk image to, or null (default location, no settings file, an unreadable one).
-export function configuredDiskDir(env = process.env, home = homedir(), readText = (path) => readFileSync(path, "utf8")) {
+export function configuredDiskDir(env = process.env, home = homedir(), readText = (path) => readFileSync(path, "utf8"), platform = process.platform) {
   for (const file of SETTINGS_FILES) {
     try {
-      const found = locationIn(JSON.parse(readText(settingsStorePath(env, home, file))));
+      const found = locationIn(JSON.parse(readText(settingsStorePath(env, home, file, platform))));
       if (found) return found;
     } catch {
       // This file is missing or unreadable: try the next.

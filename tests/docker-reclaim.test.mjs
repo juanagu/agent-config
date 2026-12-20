@@ -403,3 +403,11 @@ test("a disk image whose allocated size is unknown is listed without advice", ()
   assert.match(text, /size unknown/);
   assert.doesNotMatch(text, /compacting it/);
 });
+
+test("on macOS the report names the free space of a volume holding a moved disk image, and says nothing for the default or a folder under home", () => {
+  const settings = (dir) => JSON.stringify({ DataFolder: dir });
+  const deps = (dir) => fakeDeps({ platform: "darwin", home: "/Users/me", settings: dir && settings(dir) });
+  assert.match(report(deps("/Volumes/Ext/Docker")).text, /Free space on \/Volumes\/Ext\/Docker \(holds the disk image\)/);
+  assert.doesNotMatch(report(deps(null)).text, /holds the disk image/);
+  assert.doesNotMatch(report(deps("/Users/me/Docker")).text, /holds the disk image/);
+});
