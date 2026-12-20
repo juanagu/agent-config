@@ -40,14 +40,23 @@ function stringsIn(value) {
   return [];
 }
 
-// The reason to refuse an MCP call, or null. Costs one property read when no database is protected.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const message = (tool, name) =>
+  `${tool} names ${name}, a protected database (listed in ${CONFIG_HINT}), and would act on its remote. If it is meant, ask the user to run it themselves.`;
+
+// The reason to refuse an MCP call, or null. Costs one property read when no database is protected. A
+// database id is a UUID that appears nowhere by accident, so it is refused in the input of any MCP tool, which
+// also covers a Cloudflare server added under a key the pattern does not match; a name is a word that can
+// appear legitimately elsewhere, so it is read only in the tools the pattern picks.
 export function mcpDatabaseReason(toolName, toolInput, config, hints = []) {
   const rules = loadDatabaseRules(config);
   if (!rules.length) return null;
+  const texts = stringsIn(parseInput(toolInput));
+  const ids = rules.flatMap((r) => [...r.names]).filter((n) => UUID.test(n));
+  const id = ids.find((n) => texts.some((t) => mentions(t, n)));
+  if (id) return message(toolName, id);
   const pattern = toolPattern(config);
   if (![toolName ?? "", ...hints].some((text) => pattern.test(text))) return null;
-  const texts = stringsIn(parseInput(toolInput));
   const name = rules.flatMap((r) => [...r.names]).find((n) => texts.some((t) => mentions(t, n)));
-  if (!name) return null;
-  return `${toolName} names ${name}, a protected database (listed in ${CONFIG_HINT}), and would act on its remote. If it is meant, ask the user to run it themselves.`;
+  return name ? message(toolName, name) : null;
 }

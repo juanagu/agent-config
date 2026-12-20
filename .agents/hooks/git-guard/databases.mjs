@@ -5,7 +5,7 @@
 // for a script the entry lists as production-only. `--local`, `--preview`, other databases and commands
 // that name no database stay allowed. Cloudflare MCP tools are read by database-mcp.mjs.
 import { CONFIG_HINT } from "./config.mjs";
-import { EXPANDED, UNKNOWN, argsFrom, lower, readArgs, scanCommandLine, unquote, wordCandidates } from "./call-scan.mjs";
+import { EXPANDED, UNKNOWN, argsFrom, lower, readArgs, scanCommandLine, unquote, viaRunner, wordCandidates } from "./call-scan.mjs";
 import { foldContinuations } from "./shell-parse.mjs";
 
 const PROVIDER = "cloudflare-d1";
@@ -24,7 +24,8 @@ const MANAGER_VALUE_FLAGS = {
   bun: new Set(["--cwd", "--filter", "-F", "--dir", "-C", "--prefix"]),
 };
 const ENV_ASSIGNMENT = /^CLOUDFLARE_ENV=(.*)$/s;
-const ENV_FLAGS = ["--env", "-e"];
+const ENV_FLAG = "--env";
+const ENV_FLAGS = [ENV_FLAG, "-e"];
 // Wrangler 4.x: these act on the local database unless `--remote` is given; every other subcommand that
 // takes a database (info, delete, time-travel, insights, a future one) acts on the remote.
 const LOCAL_BY_DEFAULT = new Set(["execute", "export", "migrations"]);
@@ -40,11 +41,17 @@ const HAND_OFF = "If it is meant, ask the user to run it themselves.";
 const isNonEmptyString = (v) => typeof v === "string" && v.trim() !== "";
 const strings = (list) => (Array.isArray(list) ? list.filter(isNonEmptyString) : []);
 
+// `-e` and `--env` (spaced, `=` or attached: `-eproduction`) name the same flag, so a script entry written
+// with one matches a call written with the other. Any other alias (`-p` for `--prod`) has to be listed.
+function normalizeFlags(words) {
+  return words.flatMap((w) => (w === "-e" ? [ENV_FLAG] : /^-e[^-=]/.test(w) ? [ENV_FLAG, w.slice(2)] : [w]));
+}
+
 // A script is a name, or { name, args } to refuse it only when called with those arguments.
 function toScript(item) {
   if (isNonEmptyString(item)) return { name: lower(item).trim(), args: [] };
   if (!isNonEmptyString(item?.name)) return null;
-  return { name: lower(item.name).trim(), args: strings(item.args).flatMap((a) => lower(a).split(/[\s=]+/).filter(Boolean)) };
+  return { name: lower(item.name).trim(), args: normalizeFlags(strings(item.args).flatMap((a) => lower(a).split(/[\s=]+/).filter(Boolean))) };
 }
 
 // Keeps only well-formed entries, lowercased once, so a typo in the config guards nothing rather than throwing.
@@ -117,9 +124,12 @@ function assignedEnvironments(raws, start) {
 }
 
 function wranglerReason(raws, start, rules) {
-  const read = readArgs(argsFrom(raws, start), ENV_FLAGS);
+  const runner = viaRunner(raws, start);
+  const read = readArgs(argsFrom(raws, start), ENV_FLAGS, runner);
   const environments = read.environments.length ? read.environments : assignedEnvironments(raws, start);
-  const { words, flags } = splitArgs(read.rest);
+  // On a direct call a leading `--` is not a runner's: the flags after it are unread, so the environment
+  // falls back to the default, but the words are still the call's.
+  const { words, flags } = splitArgs(!runner && read.rest[0] === "--" ? read.rest.slice(1) : read.rest);
   const at = words.findIndex((w) => lower(w) === "d1");
   if (at < 0) return null;
   const d1 = words.slice(at + 1);
@@ -136,7 +146,7 @@ function wranglerReason(raws, start, rules) {
 }
 
 // The arguments as separate words, `--env=production` read as `--env production`.
-const argWords = (args) => args.flatMap((a) => lower(a).split(/=(.*)/s).filter(Boolean));
+const argWords = (args) => normalizeFlags(args.flatMap((a) => lower(a).split(/=(.*)/s).filter(Boolean)));
 
 // Whether the call carries the entry's arguments in a row; a word the shell expands could be any value.
 function carriesArgs(callWords, required) {
@@ -144,15 +154,15 @@ function carriesArgs(callWords, required) {
   return callWords.some((_, i) => required.every((word, k) => callWords[i + k] === word || (!word.startsWith("-") && EXPANDED.test(callWords[i + k] ?? ""))));
 }
 
-// The words that could be the script being run. `run` verbs name it next; a lifecycle word is the script
-// itself; npm calls nothing else a script. yarn, pnpm and bun also take a bare script name, kept as a
-// candidate wherever it sits because a flag's value may come first. `bun test` is bun's own test runner.
+// The words that could be the script being run. `run` verbs name it next. With none, npm calls only a
+// lifecycle word that comes first a script (`npm test db:prod` runs `test`); yarn, pnpm and bun take a bare
+// script name too and may put a subcommand or a package before it (`yarn workspace app db:prod`), so every
+// positional word stays a candidate. `bun test` is bun's own test runner.
 function scriptCandidates(manager, own) {
   const verb = own.findIndex((a) => RUN_VERBS.has(a));
   if (verb >= 0) return own.slice(verb + 1);
-  const at = own.findIndex((a) => LIFECYCLE_SCRIPTS.has(a));
-  if (at < 0) return manager === "npm" ? [] : own;
-  return manager === "bun" && own[at] === "test" ? [] : [own[at]];
+  if (manager === "npm") return LIFECYCLE_SCRIPTS.has(own[0]) ? [own[0]] : [];
+  return manager === "bun" && own[0] === "test" ? [] : own;
 }
 
 // The words before `--` that are not flags, with the value of a value-taking flag dropped so a package

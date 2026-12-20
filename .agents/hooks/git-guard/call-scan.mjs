@@ -50,11 +50,12 @@ export function flagValue(args, i, flag) {
 
 // Every environment the arguments name, and the arguments left once those are removed. A flag left without
 // a value names nothing, so the CLI would fall back to the linked environment; one after `--` belongs to the
-// program the CLI runs. A `--` right after the CLI's word is the runner's (`npm exec cli -- up`), not the CLI's.
-export function readArgs(args, flags) {
+// program the CLI runs. A `--` right after the CLI's word is the runner's (`npm exec cli -- up`) when the CLI
+// was reached through one (`runner`, see viaRunner); on a direct call it stays in `rest`, left unread.
+export function readArgs(args, flags, runner = false) {
   const environments = [];
   const rest = [];
-  for (let i = args[0] === "--" ? 1 : 0; i < args.length; ) {
+  for (let i = runner && args[0] === "--" ? 1 : 0; i < args.length; ) {
     if (args[i] === "--") {
       rest.push(...args.slice(i));
       break;
@@ -68,6 +69,17 @@ export function readArgs(args, flags) {
     }
   }
   return { environments, rest };
+}
+
+const RUNNER_WORDS = new Set(["npx", "bunx", "pnpx"]);
+const MANAGER_NAMES = new Set(["npm", "pnpm", "yarn", "bun"]);
+const RUNNER_VERBS = new Set(["exec", "dlx", "x", "run", "run-script"]);
+
+// Whether the CLI word at `start` was handed to it by a package runner (`npx`, `npm exec`, `pnpm dlx`, `yarn dlx`,
+// `bunx`), whose own `--` may follow the word.
+export function viaRunner(raws, start) {
+  const names = raws.slice(0, start).map((w) => commandName(unquote(w)));
+  return names.some((n, i) => RUNNER_WORDS.has(n) || (RUNNER_VERBS.has(n) && MANAGER_NAMES.has(names[i - 1] ?? "")));
 }
 
 // The arguments of the call at `start`: up to a background `&`, or through a word that closes a substitution.

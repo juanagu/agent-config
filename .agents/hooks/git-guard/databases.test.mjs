@@ -106,6 +106,17 @@ describe("wrangler d1 on a protected database's remote", () => {
     allowed("CLOUDFLARE_ENV=staging wrangler d1 execute DB --remote --command x");
     allowed("CLOUDFLARE_ENV=production wrangler d1 execute DB --remote --env staging --command x");
   });
+  it("keeps --local=false local, as wrangler 4.176.0 runs a remote only for --remote or --preview", () => {
+    allowed("wrangler d1 execute acme-prod --local=false --command x");
+    allowed("wrangler d1 export acme-prod --local=false --output o.sql");
+    allowed("wrangler d1 migrations apply acme-prod --local=false");
+    blocked("wrangler d1 execute acme-prod --local=false --remote --command x");
+  });
+  it("reads a leading -- as the runner's only when a runner reached wrangler", () => {
+    blocked("wrangler -- d1 execute DB --remote --env staging --command x");
+    allowed("npx wrangler -- d1 execute DB --remote --env staging --command x");
+    allowed("pnpm dlx wrangler -- d1 execute DB --remote --env staging --command x");
+  });
   it("is not fooled by --preview with a false value, or on a subcommand without a preview", () => {
     blocked("wrangler d1 execute acme-prod --remote --preview false --command x");
     blocked("wrangler d1 execute acme-prod --remote --preview=false --command x");
@@ -191,6 +202,29 @@ describe("production-only package scripts", () => {
     blocked("pnpm -w test run db:prod");
     allowed("pnpm --filter db:prod run build");
   });
+  it("keeps every positional word a candidate for yarn, pnpm and bun with no run verb", () => {
+    blocked("pnpm db:prod test");
+    blocked("pnpm db:prod start");
+    blocked("yarn db:prod start");
+    blocked("bun db:prod test");
+    blocked("yarn workspace test db:prod");
+    blocked("yarn test db:prod");
+    blocked("pnpm test db:prod");
+    allowed("yarn workspace app build");
+  });
+  it("reads --env and -e alike, spaced, with = or attached, in the call and in the entry", () => {
+    blocked("npm run migrate -- -e production");
+    blocked("npm run migrate -- -eproduction");
+    blocked("npm run migrate -- -e=production");
+    blocked("npm run migrate -- -e $E");
+    allowed("npm run migrate -- -e staging");
+    allowed("npm run migrate -- -estaging");
+    writeConfig({ protectedDatabases: [{ ...ENTRY, scripts: [{ name: "migrate", args: ["-e", "production"] }] }] });
+    blocked("npm run migrate -- --env=production");
+    blocked("npm run migrate -- -eproduction");
+    allowed("npm run migrate -- --env staging");
+    writeConfig({ protectedDatabases: [ENTRY] });
+  });
   it("blocks a script with args only when it carries them", () => {
     blocked("npm run migrate -- --env production");
     blocked("pnpm run migrate --env=production");
@@ -212,7 +246,6 @@ describe("production-only package scripts", () => {
     blocked("yarn test");
     writeConfig({ protectedDatabases: [{ ...ENTRY, scripts: ["db:prod", "start"] }] });
     allowed("npm test db:prod");
-    allowed("yarn test db:prod");
     allowed("bun test db:prod");
     blocked("bun run db:prod");
     writeConfig({ protectedDatabases: [{ ...ENTRY, scripts: ["test"] }] });
@@ -267,6 +300,12 @@ describe("Cloudflare MCP tools", () => {
     assert.equal(mcp(API, { code: "list acme-prod-copy" }).status, 0);
     assert.equal(mcp("mcp__context7__query-docs", { query: "acme-prod" }).status, 0);
   });
+  it("refuses a database id in any MCP tool's input, whatever the server is named", () => {
+    assert.equal(mcp("mcp__cf__d1_database_query", { database_id: ID }).status, 2);
+    assert.equal(mcp("mcp__other__run", { nested: { sql: `select '${ID}'` } }).status, 2);
+    assert.equal(mcp("mcp__cf__d1_database_query", { database_id: "other-id" }).status, 0);
+    assert.equal(mcp("mcp__cf__list", { query: "acme-prod" }).status, 0, "a name is read only in the pattern's tools");
+  });
   it("allows everything when no database is configured", () => {
     writeConfig({});
     assert.equal(mcp(D1, { database_id: ID }).status, 0);
@@ -275,7 +314,7 @@ describe("Cloudflare MCP tools", () => {
   it("reads the tool pattern from the config, and falls back to the default on a bad one", () => {
     writeConfig({ protectedDatabases: [ENTRY], protectedDatabaseMcpTools: "^mcp__edge__" });
     assert.equal(mcp("mcp__edge__run", { sql: ID }).status, 2);
-    assert.equal(mcp(API, { code: ID }).status, 0);
+    assert.equal(mcp(API, { code: "list acme-prod" }).status, 0);
     writeConfig({ protectedDatabases: [ENTRY], protectedDatabaseMcpTools: "(" });
     assert.equal(mcp(API, { code: ID }).status, 2);
     writeConfig({ protectedDatabases: [ENTRY] });
@@ -293,7 +332,10 @@ describe("Cloudflare MCP tools", () => {
   });
   it("tests Cursor's <server>__<tool> name and the server's url or command against the pattern", () => {
     const call = { hook_event_name: "beforeMCPExecution", tool_name: "d1_database_query", mcp_server_name: "cf", tool_input: JSON.stringify({ database_id: ID }) };
-    assert.equal(hook(call, "cursor").stdout, "", "a server named cf misses the default pattern");
+    const named = { ...call, tool_input: JSON.stringify({ sql: "acme-prod" }) };
+    assert.equal(hook(named, "cursor").stdout, "", "a server named cf misses the default pattern");
+    assert.equal(JSON.parse(hook({ ...named, url: "https://mcp.cloudflare.com/mcp" }, "cursor").stdout).permission, "deny");
+    assert.equal(JSON.parse(hook(call, "cursor").stdout).permission, "deny", "its id is refused whatever the server");
     assert.equal(JSON.parse(hook({ ...call, url: "https://mcp.cloudflare.com/mcp" }, "cursor").stdout).permission, "deny");
     assert.equal(JSON.parse(hook({ ...call, command: "npx @cloudflare/mcp-server" }, "cursor").stdout).permission, "deny");
     writeConfig({ protectedDatabases: [ENTRY], protectedDatabaseMcpTools: "^cf__" });

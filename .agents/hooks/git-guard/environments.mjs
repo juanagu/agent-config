@@ -6,7 +6,7 @@
 // call to it, wherever it sits, because the ways a shell can run a word (runners, wrappers, substitutions)
 // have no end; a word that only mentions the CLI (`grep cli notes`) is the rare false refusal.
 import { CONFIG_HINT } from "./config.mjs";
-import { UNKNOWN, argsFrom, commandName, lower, readArgs, scanCommandLine, toList, wordCandidates } from "./call-scan.mjs";
+import { UNKNOWN, argsFrom, commandName, lower, readArgs, scanCommandLine, toList, viaRunner, wordCandidates } from "./call-scan.mjs";
 import { foldContinuations } from "./shell-parse.mjs";
 
 const HELP_FLAGS = new Set(["--help", "-h", "--version"]);
@@ -73,7 +73,7 @@ function refusal(rule, rest, environments) {
 }
 
 function callReason(raws, start, rule) {
-  const { environments, rest } = readArgs(argsFrom(raws, start), rule.flags);
+  const { environments, rest } = readArgs(argsFrom(raws, start), rule.flags, viaRunner(raws, start));
   const touchesProtected = environments.length === 0 || environments.some((e) => isProtected(rule, e));
   return touchesProtected && !isReadOnly(rest, rule.readOnly) ? refusal(rule, rest, environments) : null;
 }

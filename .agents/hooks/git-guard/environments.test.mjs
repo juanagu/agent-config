@@ -173,6 +173,13 @@ describe("the shell forms around the CLI", () => {
     blocked("npm exec fakecloud -- up");
     allowed("npm exec fakecloud -- up -e staging");
     allowed("npx fakecloud -- logs -e production");
+  });
+  it("reads a leading -- as the runner's only when a runner reached the CLI", () => {
+    blocked("fakecloud -- up -e staging");
+    blocked("fakecloud -- up --environment staging");
+    allowed("npx fakecloud -- up -e staging");
+    allowed("pnpm dlx fakecloud -- up -e staging");
+    allowed("bunx fakecloud -- up -e staging");
     blocked("fakecloud.cmd up -e production");
     blocked("node_modules\\.bin\\fakecloud.ps1 up");
   });
