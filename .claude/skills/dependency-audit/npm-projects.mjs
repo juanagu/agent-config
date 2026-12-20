@@ -1,8 +1,9 @@
 // Every npm project in a repo: the directories holding a package-lock.json, however deep, so a
 // monorepo's nested packages are audited and not only a root package.json. A package.json that
 // declares dependencies and that nothing above it covers is listed too, as skipped. A workspace
-// member belongs to its root (that root's lock lists it, or the root's `workspaces` globs match it),
-// so a yarn, pnpm or bun monorepo, or an npm one with no lock, is one skipped entry, not one per package.
+// member belongs to its root (a locked root's lock lists it; an unlocked root's `workspaces` globs match
+// it), so a yarn, pnpm or bun monorepo, or an npm one with no lock, is one skipped entry, not one per package.
+// A member the lock doesn't list is its own skipped entry.
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { auditNpm } from "./npm-audit.mjs";
@@ -49,18 +50,24 @@ function workspaceGlobs(dir) {
   return Array.isArray(workspaces) ? workspaces : (workspaces?.packages ?? []);
 }
 
-// An ancestor (a locked folder or a workspace root) covers a nested package.json when its lock has a
-// `packages["<relpath>"]` entry for it or its `workspaces` globs match it.
-function covers(ancestor, dir) {
-  if (ancestor.wholeTree) return true;
-  const relPath = toPosix(relative(ancestor.dir, dir));
-  if (relPath in ancestor.packages) return true;
+function matchesGlobs(ancestor, relPath) {
   const globs = workspaceGlobs(ancestor.dir);
   const excluded = globs.some((glob) => glob.startsWith("!") && globMatches(glob.slice(1), relPath));
   return !excluded && globs.some((glob) => !glob.startsWith("!") && globMatches(glob, relPath));
 }
 
-export function findNpmDirs(root) {
+// A locked ancestor covers a nested package.json only when its lock lists it (`packages["<relpath>"]`),
+// because npm audit reads the lock and nothing else. An unlocked workspace root covers what its globs match.
+function covers(ancestor, dir) {
+  if (ancestor.wholeTree) return true;
+  const relPath = toPosix(relative(ancestor.dir, dir));
+  return ancestor.packages ? relPath in ancestor.packages : matchesGlobs(ancestor, relPath);
+}
+
+const NOT_IN_LOCK = "not in the root's package-lock.json; run npm install";
+
+// Each npm project as `{ dir, skipped? }`; `skipped` is set when the folder is known to be unaudited.
+export function findNpmProjects(root) {
   const found = [];
   const visit = (dir, ancestors) => {
     const lockPath = join(dir, "package-lock.json");
@@ -69,10 +76,14 @@ export function findNpmDirs(root) {
     const hasManifest = existsSync(join(dir, "package.json"));
     const managed = !locked && !covered && hasManifest && otherManager(dir);
     const unlockedWorkspace = !locked && !covered && hasManifest && workspaceGlobs(dir).length > 0;
-    if (locked || managed || unlockedWorkspace || (!covered && declaresDependencies(dir))) found.push(dir);
-    const root = locked || managed || workspaceGlobs(dir).length > 0;
+    if (locked || managed || unlockedWorkspace || (!covered && declaresDependencies(dir))) {
+      const unlisted = !locked && !managed && ancestors.some((ancestor) => ancestor.packages && matchesGlobs(ancestor, toPosix(relative(ancestor.dir, dir))));
+      found.push(unlisted ? { dir, skipped: NOT_IN_LOCK } : { dir });
+    }
+    // npm ignores `workspaces` in a folder a root already covers, so only a real root's globs cover descendants.
     // Only another manager's root claims its whole tree; an npm root covers what its lock or globs name.
-    const next = root ? [...ancestors, { dir, wholeTree: managed, packages: locked ? (readJson(lockPath).packages ?? {}) : {} }] : ancestors;
+    const root = locked || managed || unlockedWorkspace;
+    const next = root ? [...ancestors, { dir, wholeTree: managed, packages: locked ? (readJson(lockPath).packages ?? {}) : null }] : ancestors;
     for (const entry of readEntries(dir)) {
       if (isWalkable(dir, entry)) visit(join(dir, entry.name), next);
     }
@@ -80,6 +91,8 @@ export function findNpmDirs(root) {
   visit(root, []);
   return found;
 }
+
+export const findNpmDirs = (root) => findNpmProjects(root).map((project) => project.dir);
 
 export const findLockfileDirs = (root) => findNpmDirs(root).filter((dir) => existsSync(join(dir, "package-lock.json")));
 
@@ -90,8 +103,12 @@ export const findLockfileDirs = (root) => findNpmDirs(root).filter((dir) => exis
 export async function auditNpmProjects(root, options = {}) {
   const results = [];
   let current = options;
-  for (const dir of findNpmDirs(root)) {
+  for (const { dir, skipped } of findNpmProjects(root)) {
     const path = relative(root, dir).replace(/\\/g, "/") || ".";
+    if (skipped) {
+      results.push({ path, skipped });
+      continue;
+    }
     try {
       const result = await auditNpm(dir, current);
       if (result.endpointDown) current = { ...options, attempts: 1 };

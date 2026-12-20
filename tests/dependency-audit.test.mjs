@@ -240,6 +240,32 @@ test("dockerVersions fills FROM node:${ARG} from the file's ARG defaults", () =>
   assert.deepEqual(dockerVersions(dockerfile), ["22.11-alpine", "22.11", "20-slim", "${UNSET}"]);
 });
 
+test("a matrix's include entries are pins and an exclude entry naming only that key removes the version", () => {
+  const workflow = (matrix) => ["jobs:", "  test:", "    strategy:", "      matrix:", ...matrix.map((line) => `        ${line}`), "    steps:", "      - with:", "          node-version: ${{ matrix.node }}"].join("\n");
+  const include = ["node: [20, 22]", "os: [linux]", "include:", "  - node: 24", "    os: windows", "  - os: mac", "    experimental: true"];
+  assert.deepEqual(workflowVersions(workflow(include)), ["20", "22", "24"]);
+  const includeOnly = ["include:", "  - node: 24", "  - node: '25'"];
+  assert.deepEqual(workflowVersions(workflow(includeOnly)), ["24", "25"]);
+  const exclude = ["node: [18, 20, 22]", "os: [linux, windows]", "exclude:", "  - node: 18", "  - node: 20", "    os: windows"];
+  assert.deepEqual(workflowVersions(workflow(exclude)), ["20", "22"], "an exclude of one combination keeps the version, one of the whole version drops it");
+  assert.deepEqual(workflowVersions(workflow(["node: [20]", "exclude:", "  - os: linux"])), ["20"]);
+});
+
+test("dockerVersions resolves ARGs as Docker does: only those before the first FROM reach a FROM", () => {
+  const dockerfile = [
+    "ARG NODE_VERSION=20",
+    "ARG NODE_VERSION=22.11",
+    "FROM node:${NODE_VERSION} AS build",
+    "ARG NODE_VERSION",
+    "ARG STAGE_ONLY=18",
+    "FROM node:${STAGE_ONLY}",
+    "ARG LATE=21",
+    "FROM node:$LATE-slim",
+    "FROM node:${NODE_VERSION}-alpine",
+  ].join("\n");
+  assert.deepEqual(dockerVersions(dockerfile), ["22.11", "${STAGE_ONLY}", "$LATE-slim", "22.11-alpine"]);
+});
+
 test("findPins reads Dockerfiles, workflow node-version, .nvmrc and engines, once per file and version", (t) => {
   const dir = freshDir(t);
   writeFileSync(join(dir, "Dockerfile"), "FROM node:22.11-alpine AS build\nRUN x\nFROM --platform=linux/amd64 node:22.11-alpine\n");
