@@ -1,11 +1,29 @@
 import { spawnSync } from "node:child_process";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 
+// Scans PATH in process: no child process and no shell, and, unlike where.exe, never the current
+// directory, so a file named like the command in the folder the installer runs from does not count.
 export function hasCommand(name) {
-  const probe =
-    process.platform === "win32"
-      ? spawnSync("where.exe", [name], { stdio: "ignore" })
-      : spawnSync("sh", ["-c", `command -v ${name}`], { stdio: "ignore" });
-  return probe.status === 0;
+  const dirs = (process.env.PATH ?? "").split(delimiter).filter((dir) => isAbsolute(dir));
+  return dirs.some((dir) => commandNames(name).some((file) => isRunnable(join(dir, file))));
+}
+
+function commandNames(name) {
+  if (process.platform !== "win32") return [name];
+  const extensions = (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  const hasExtension = extensions.some((extension) => name.toLowerCase().endsWith(extension.toLowerCase()));
+  return hasExtension ? [name] : extensions.map((extension) => name + extension);
+}
+
+function isRunnable(file) {
+  try {
+    if (!statSync(file).isFile()) return false;
+    if (process.platform !== "win32") accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Runs a command sharing the terminal; the exit code comes back, 1 with a message when

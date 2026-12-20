@@ -1,6 +1,7 @@
 // The global git identity, checked once per global run. It only warns: ~/.gitconfig is the
 // user's, so the installer prints the command that fixes it and never runs it.
 import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasCommand } from "./env.mjs";
 import { isRealHome } from "./paths.mjs";
@@ -16,7 +17,7 @@ export const noreplyAddress = ({ id, login }) => `${id}+${login}@users.noreply.g
 export function identityProblem(email) {
   if (!email) return "unset";
   if (!email.includes("@")) return "machine";
-  const domain = email.split("@").pop().toLowerCase();
+  const domain = email.split("@").pop().toLowerCase().replace(/\.$/, "");
   if (!domain.includes(".")) return "machine";
   return MACHINE_SUFFIXES.some((suffix) => domain.endsWith(suffix)) ? "machine" : null;
 }
@@ -35,18 +36,26 @@ export function identityMessage(problem, email, github) {
 
 // Under another --home, git reads that home's .gitconfig and gh is not asked: it answers for the
 // real account, over the network. A user who sets useConfigOnly keeps an identity per repository.
+// Returns the warning to print, or null: the caller prints it with the run's closing lines.
 export function checkGitIdentity(home, { findGithubUser = defaultGithubUser } = {}) {
   const configOnly = readGlobal(home, ["--type=bool", "user.useConfigOnly"]);
-  if (configOnly.error) return warnUnchecked(configOnly.error);
-  if (configOnly.value === "true") return;
+  if (configOnly.error) return uncheckedMessage(configOnly.error);
+  if (configOnly.value === "true") return null;
   const email = readGlobal(home, ["user.email"]);
-  if (email.error) return warnUnchecked(email.error);
+  if (email.error) return uncheckedMessage(email.error);
   const problem = identityProblem(email.value);
-  if (problem) console.warn(identityMessage(problem, email.value, findGithubUser(home)));
+  if (!problem || hasConditionalInclude(home)) return null;
+  return identityMessage(problem, email.value, findGithubUser(home));
 }
 
-function warnUnchecked(error) {
-  console.warn(`Warning: git's global user.email could not be checked (${error}).`);
+const uncheckedMessage = (error) => `Warning: git's global user.email could not be checked (${error}).`;
+
+// An identity set under includeIf depends on the repository git runs in, which the installer's
+// folder is not, so an address read as unset or a machine one proves nothing.
+function hasConditionalInclude(home) {
+  return [join(home, ".gitconfig"), join(home, ".config", "git", "config")].some(
+    (file) => existsSync(file) && /^\s*\[includeIf\b/im.test(readFileSync(file, "utf8")),
+  );
 }
 
 function gitEnv(home) {

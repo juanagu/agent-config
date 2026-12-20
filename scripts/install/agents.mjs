@@ -1,8 +1,9 @@
 // One entry per agent in a tool's user agents folder, so the user's own agents live beside
 // ours: a file symlink where the platform allows one, else a copy refreshed on every run.
 // An agent the clone no longer has is swept from the folder.
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { removeLink } from "./link.mjs";
 
 const isAgentFile = (name) => name.endsWith(".md");
 
@@ -14,7 +15,7 @@ function ensureDirectory(dir) {
   } catch {
     // missing
   }
-  if (stat?.isSymbolicLink()) rmSync(dir, { recursive: false, force: true });
+  if (stat?.isSymbolicLink()) removeLink(dir);
   mkdirSync(dir, { recursive: true });
 }
 
