@@ -15,7 +15,9 @@ The user wants a session, started in a project, that picks up issues and fixes t
 - Each repo's mode and grant are read from origin's trunk, as the hook would, since no session-start hook speaks for the repos a guardian watches.
 - Answers in a channel shared outside the company come only from public repos' docs, and a reporter's name goes only into a private repo's issue.
 - Merging follows each repo's own `.agents/mode.json` and `merge-gate` (ADR 0010): merge autonomy where granted, the PR left for the user where not, and in enterprise mode a stop at the merge for a human's approval.
-- Its state (the last message read) lives in `~/.config/agent-config/guardian/`, outside every repo.
+- Its state (the last message read, the messages it posted, the labels it added) lives in `~/.config/agent-config/guardian/`, outside every repo. It skips its own posts, which carry the user's id, and refuses a ready label its own record lists.
+- A PR closed without merging puts its issue back to the user (`needs-user`), so no round rebuilds it.
+- A PR that changes the guardian's own rules is the user's to merge, like any change to who may merge (ADR 0010).
 
 ## Alternatives
 
