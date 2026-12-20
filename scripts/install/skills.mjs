@@ -27,7 +27,7 @@ export function linkRepoSkills(linker, repoDir, skillsDir) {
   const source = join(repoDir, SKILLS_SOURCE);
   const names = skillDirs(source);
   for (const name of names) linker.link(join(skillsDir, name), join(source, name));
-  return linker.sweepDroppedLinks(skillsDir, names, SKILLS_SOURCE);
+  return linker.sweepDroppedLinks(skillsDir, names, source);
 }
 
 // Third-party skills land in Claude's folder (that is where `npx skills` puts them); every other

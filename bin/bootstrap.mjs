@@ -10,11 +10,13 @@ import { dirname, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { cloneTargetFromPackage, parseBootstrapArgs, parseRepoArg, sameRepo } from "../scripts/install/bootstrap.mjs";
+import { cloneTargetFromPackage, parseBootstrapArgs, parseRepoArg, resolvePinnedRef, sameRepo } from "../scripts/install/bootstrap.mjs";
 import { gitOriginUrl, gitPull, refuseOtherBranch, run, runNode } from "../scripts/install/env.mjs";
 import { scrubGitLocalEnv } from "../scripts/install/git-env.mjs";
 import { readJson } from "../scripts/install/json.mjs";
+import { parseArgs } from "../scripts/install/args.mjs";
 import { expandHome } from "../scripts/install/paths.mjs";
+import { answersFile, clearSavedPinnedRef } from "../scripts/install/prompts.mjs";
 
 const DEFAULT_DIR = join(homedir(), "Projects", "agent-config");
 const INSTALLER = join("scripts", "install.mjs");
@@ -28,10 +30,13 @@ try {
   const dir = resolve(expandHome(dirArg ?? (await chooseDir())));
 
   // Set before any git call, and read by the installer: its branch warning and --update then
-  // expect the ref named here, not only package.json's.
-  if (target.ref) process.env.AGENT_CONFIG_REF = target.ref;
+  // expect the ref named here, and it saves it for this clone. Only a ref typed in --repo counts;
+  // package.json's is read again whenever it is needed.
+  const home = parseArgs(passthrough).home ?? homedir();
+  if (repoArg && target.ref) process.env.AGENT_CONFIG_REF = target.ref;
+  else if (repoArg && existsSync(join(dir, ".git"))) clearSavedPinnedRef(answersFile(home), dir);
 
-  if (existsSync(join(dir, ".git"))) update(dir, target);
+  if (existsSync(join(dir, ".git"))) update(dir, target, home);
   else clone(dir, target);
 
   if (!existsSync(join(dir, INSTALLER))) fail(`${dir} has no ${INSTALLER}. Is it a clone of this repo?`);
@@ -42,9 +47,10 @@ try {
 
 // The pull happens here, in the always-fresh npx copy, so an older clone is brought up to
 // date before its installer is run.
-function update(dir, { url, ref }) {
+function update(dir, { url }, home) {
   const origin = gitOriginUrl(dir);
   if (origin && !sameRepo(origin, url)) fail(`${dir} is a clone of ${origin}, not ${url}. Pass --dir <path> for a second clone.`);
+  const ref = resolvePinnedRef(dir, home);
   refuseOtherBranch(dir, ref);
   console.log(`Updating ${dir}${origin ? ` from ${origin}` : ""}`);
   gitPull(dir, ref);

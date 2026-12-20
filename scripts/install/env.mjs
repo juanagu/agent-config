@@ -102,9 +102,19 @@ export function refuseOtherBranch(repoDir, ref) {
   const current = git(repoDir, ["symbolic-ref", "--short", "-q", "HEAD"]);
   if (!ref || current.status !== 0) return;
   const branch = current.stdout.trim();
+  fetchIfUnknown(repoDir, ref);
   const isBranch = isBranchRef(repoDir, ref);
   if (isBranch ? branch === ref : !isTagRef(repoDir, ref)) return;
   throw new Error(`${repoDir} is on branch ${branch}, but --repo names ${ref}. It may hold your work, so it is not switched for you: run ${switchCommand(repoDir, ref)} and update again.`);
+}
+
+// A tag or branch published since the last fetch matches nothing yet; fetching first keeps it from
+// being read as "no such ref" and the update from silently pulling the current branch.
+function fetchIfUnknown(repoDir, ref) {
+  if (isBranchRef(repoDir, ref) || isTagRef(repoDir, ref)) return;
+  git(repoDir, ["fetch", "--tags", "--force", "origin"]);
+  if (isBranchRef(repoDir, ref) || isTagRef(repoDir, ref)) return;
+  throw new Error(`${repoDir} has no branch or tag named ${ref}, here or on origin. Check the ref in --repo and try again.`);
 }
 
 const refExists = (repoDir, ref) => git(repoDir, ["show-ref", "--verify", "--quiet", ref]).status === 0;

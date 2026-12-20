@@ -31,13 +31,13 @@ export function linkRepoAgents(linker, repoDir, { dir, source }) {
     if (outcome === "linked") result.linked++;
     if (outcome === "copied") result.copied++;
   }
-  result.removed.push(...linker.sweepDroppedLinks(dir, names, source));
+  result.removed.push(...linker.sweepDroppedLinks(dir, names, sourceDir));
   const swept = linker.sweepBrokenLinks(dir);
   result.removed.push(...swept.removed);
   result.left.push(...swept.left);
   for (const name of readdirSync(dir)) {
     if (names.includes(name)) continue;
-    const outcome = linker.forgetCopy(join(dir, name));
+    const outcome = linker.forgetCopy(join(dir, name), sourceDir);
     if (outcome === "removed") result.removed.push(name);
     if (outcome === "edited") result.edited.push(name);
   }

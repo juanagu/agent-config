@@ -9,13 +9,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, parseArgs } from "./install/args.mjs";
 import { scrubGitLocalEnv } from "./install/git-env.mjs";
-import { pinnedRefOf } from "./install/bootstrap.mjs";
+import { resolvePinnedRef } from "./install/bootstrap.mjs";
 import { gitPull, hasCommand, offDefaultBranchWarning, runNode } from "./install/env.mjs";
 import { checkGitIdentity } from "./install/git-identity.mjs";
 import { installGlobal } from "./install/global.mjs";
 import { modeHome } from "../.agents/hooks/mode.mjs";
 import { setMachineMode } from "./install/mode.mjs";
-import { answersFile, createPrompter, savedPinnedRef } from "./install/prompts.mjs";
+import { answersFile, createPrompter } from "./install/prompts.mjs";
 import { installProject } from "./install/project.mjs";
 import { isRealHome } from "./install/paths.mjs";
 import { installSkill, linkInstalledSkills, readSkillList } from "./install/skills.mjs";
@@ -37,9 +37,7 @@ async function main() {
   return installEverywhere(flags);
 }
 
-// The ref the bootstrapper was told (--repo url#ref) wins, then the one it saved on an earlier
-// run, then the one package.json pins.
-const pinnedRef = (home) => process.env.AGENT_CONFIG_REF || savedPinnedRef(answersFile(home)) || pinnedRefOf(repoDir);
+const pinnedRef = (home) => resolvePinnedRef(repoDir, home);
 
 // The pull may change this very code, so the pulled installer runs in a fresh process.
 function updateThenRerun(flags) {
@@ -49,7 +47,7 @@ function updateThenRerun(flags) {
 
 async function installEverywhere(flags) {
   const home = flags.home ?? homedir();
-  const prompter = createPrompter({ file: answersFile(home), ...flags });
+  const prompter = createPrompter({ file: answersFile(home), repoDir, ...flags });
   if (process.env.AGENT_CONFIG_REF) prompter.rememberPinnedRef(process.env.AGENT_CONFIG_REF);
   const installed = {};
   // Saved after every tool: an interrupted run keeps the answers and the hashes of what it wrote.

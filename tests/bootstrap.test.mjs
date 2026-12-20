@@ -4,8 +4,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cloneTargetFromPackage, parseBootstrapArgs, sameRepo } from "../scripts/install/bootstrap.mjs";
+import { cloneTargetFromPackage, parseBootstrapArgs, resolvePinnedRef, sameRepo } from "../scripts/install/bootstrap.mjs";
 import { expandHome } from "../scripts/install/paths.mjs";
+import { clearSavedPinnedRef, savedPinnedRef } from "../scripts/install/prompts.mjs";
 import { cleanGitEnv } from "./support/git-env.mjs";
 import { freshDir, makeFixtureClone } from "./support/fixture-clone.mjs";
 
@@ -168,9 +169,63 @@ test("a clone the bootstrapper pinned to a tag keeps that pin for a later instal
   const first = spawnSync(process.execPath, [bootstrap, "--repo", `${upstream}#v1`, "--dir", clone, "--", ...flags], { encoding: "utf8", env });
   assert.equal(first.status, 0, first.stderr);
   const saved = JSON.parse(readFileSync(join(home, ".config", "agent-config", "config-install.json"), "utf8"));
-  assert.equal(saved.pinnedRef, "v1", "the ref reached the installer, set before the bootstrapper's first git call");
+  assert.equal(saved.pinnedRefs[realpathSync(clone)], "v1", "the ref reached the installer, set before the bootstrapper's first git call");
 
   const update = spawnSync(process.execPath, [join(clone, "scripts", "install.mjs"), "--update", ...flags], { encoding: "utf8", env });
   assert.equal(update.status, 0, update.stderr);
   assert.doesNotMatch(update.stderr, /pins no ref/);
+});
+
+test("a ref published after the clone was made is fetched before it is judged; one that does not exist is refused by name", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+
+  const tmp = freshDir(t, "agent-config-new-ref-");
+  const clone = join(tmp, "clone");
+  const args = (repo) => ["--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", join(tmp, "home"), "--skip-skills", "--no-optional"];
+  const bootstrapWith = (repo) => spawnSync(process.execPath, [bootstrap, ...args(repo)], { encoding: "utf8", env: cleanGitEnv() });
+  assert.equal(bootstrapWith(upstream).status, 0);
+
+  git("branch", "release");
+  const fetched = bootstrapWith(`${upstream}#release`);
+  assert.equal(fetched.status, 1);
+  assert.match(fetched.stderr, /is on branch main, but --repo names release.*switch release/);
+
+  const missing = bootstrapWith(`${upstream}#nope`);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /no branch or tag named nope/);
+});
+
+test("the saved pin is per clone, cleared by --repo without a ref, and package.json's ref is never saved", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("tag", "v1");
+
+  const tmp = freshDir(t, "agent-config-pin-scope-");
+  const home = join(tmp, "home");
+  const env = cleanGitEnv();
+  delete env.AGENT_CONFIG_REF;
+  const bootstrapInto = (clone, repo) => spawnSync(process.execPath, [bootstrap, "--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env });
+  const file = join(home, ".config", "agent-config", "config-install.json");
+  const [a, b] = [join(tmp, "a"), join(tmp, "b")];
+
+  assert.equal(bootstrapInto(a, `${upstream}#v1`).status, 0);
+  assert.equal(bootstrapInto(b, `${upstream}#v1`).status, 0);
+  assert.equal(savedPinnedRef(file, a), "v1");
+  assert.equal(savedPinnedRef(file, b), "v1");
+  assert.equal(resolvePinnedRef(a, home), "v1", "a detached clone resolves its saved pin, as install.mjs --update and the bootstrapper both do");
+
+  clearSavedPinnedRef(file, a);
+  assert.equal(savedPinnedRef(file, a), null);
+  assert.equal(savedPinnedRef(file, b), "v1", "another clone's pin stays");
+
+  const plain = bootstrapInto(b, upstream);
+  assert.equal(plain.status, 1, "a clone detached at a tag, asked for no ref: the pin is cleared, so there is nothing to return to");
+  assert.equal(savedPinnedRef(file, b), null);
 });

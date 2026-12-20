@@ -1,20 +1,42 @@
-import { existsSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { readJson, writeJson } from "./json.mjs";
+import { toPosix } from "./paths.mjs";
 
 const CHOICE_ATTEMPTS = 3;
 
 export const answersFile = (home) => join(home, ".config", "agent-config", "config-install.json");
 
-// The ref the bootstrapper pinned this clone to (--repo url#tag), kept so a later `--update`,
-// run without the bootstrapper, still knows what to return to.
-const PINNED_REF_KEY = "pinnedRef";
+// The ref the bootstrapper pinned a clone to (--repo url#tag), kept per clone, keyed by its real
+// path, so a later `--update`, run without the bootstrapper, still knows what to return to and
+// another clone sharing this file keeps its own.
+const PINNED_REFS_KEY = "pinnedRefs";
 
-export function savedPinnedRef(file) {
-  const ref = existsSync(file) ? readJson(file)[PINNED_REF_KEY] : null;
+const cloneKey = (cloneDir) => {
+  try {
+    return toPosix(realpathSync(cloneDir));
+  } catch {
+    return toPosix(resolve(cloneDir));
+  }
+};
+
+export function savedPinnedRef(file, cloneDir) {
+  const ref = existsSync(file) ? readJson(file)[PINNED_REFS_KEY]?.[cloneKey(cloneDir)] : null;
   return typeof ref === "string" && ref ? ref : null;
+}
+
+// The bootstrapper run with --repo and no ref: that clone's saved pin no longer applies.
+export function clearSavedPinnedRef(file, cloneDir) {
+  if (!existsSync(file)) return;
+  const saved = readJson(file);
+  const pins = saved[PINNED_REFS_KEY];
+  const key = cloneKey(cloneDir);
+  if (!pins || !(key in pins)) return;
+  delete pins[key];
+  if (!Object.keys(pins).length) delete saved[PINNED_REFS_KEY];
+  writeJson(file, saved);
 }
 
 export const canPrompt = () => Boolean(stdin.isTTY && stdout.isTTY);
@@ -49,12 +71,13 @@ export async function askChoice(question, choices, fallback) {
 // not kept; without a terminal the default is used and not kept either. The same file holds
 // `copies`, the hash of every file the installer wrote as a copy, `imports`, the import
 // line it wrote into each CLAUDE.md, and `links`, the target each link it made or found in place had then (see link.mjs).
-export function createPrompter({ file, yes, noOptional, ask }) {
+export function createPrompter({ file, repoDir, yes, noOptional, ask }) {
   const saved = existsSync(file) ? readJson(file) : {};
   const interactive = Boolean(stdin.isTTY && stdout.isTTY);
   const copies = saved.copies ?? {};
   const imports = saved.imports ?? {};
   const links = saved.links ?? {};
+  const origins = saved.origins ?? {};
 
   // An essential piece (the git-guard hook, the attribution keys) is still added under
   // --no-optional, unless an earlier run said no to it.
@@ -81,19 +104,20 @@ export function createPrompter({ file, yes, noOptional, ask }) {
   }
 
   const rememberPinnedRef = (ref) => {
-    saved[PINNED_REF_KEY] = ref;
+    saved[PINNED_REFS_KEY] = { ...saved[PINNED_REFS_KEY], [cloneKey(repoDir)]: ref };
   };
 
   const earlier = (key) => (typeof saved[key] === "boolean" ? saved[key] : null);
 
   function save() {
-    for (const [key, value] of [["copies", copies], ["imports", imports], ["links", links]]) {
+    for (const [key, value] of [["copies", copies], ["imports", imports], ["links", links], ["origins", origins]]) {
       if (Object.keys(value).length) saved[key] = value;
       else delete saved[key];
     }
+    delete saved.pinnedRef;
     mkdirSync(dirname(file), { recursive: true });
     writeJson(file, saved);
   }
 
-  return { confirm, decide, forget, earlier, rememberPinnedRef, save, copies, imports, links };
+  return { confirm, decide, forget, earlier, rememberPinnedRef, save, copies, imports, links, origins };
 }

@@ -1,6 +1,7 @@
 // The pure parts of bin/bootstrap.mjs, kept apart so they can be tested without git.
 import { requireValue } from "./args.mjs";
 import { readJson } from "./json.mjs";
+import { answersFile, savedPinnedRef } from "./prompts.mjs";
 
 // `--dir` and `--repo` are the bootstrapper's own; everything else goes to scripts/install.mjs.
 export function parseBootstrapArgs(argv, env = {}) {
@@ -57,4 +58,11 @@ export function pinnedRefOf(repoDir) {
   } catch {
     return null;
   }
+}
+
+// The ref a clone returns to, for the bootstrapper and `install.mjs --update` alike: the one named
+// this run (AGENT_CONFIG_REF, which the bootstrapper sets from --repo url#ref), then the clone's
+// saved pin, then the one its package.json pins.
+export function resolvePinnedRef(repoDir, home) {
+  return process.env.AGENT_CONFIG_REF || savedPinnedRef(answersFile(home), repoDir) || pinnedRefOf(repoDir);
 }
