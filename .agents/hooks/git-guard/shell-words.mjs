@@ -146,7 +146,7 @@ export function tokens(segment, shell = "bash") {
 }
 
 // A word that still holds a quote, backslash or backtick after tokens() could be anything once the shell
-// reads it (`ma\in`), so a branch argument like that is read as trunk.
+// reads it (an unmatched quote, an undecodable `$'…'` escape), so a branch argument like that is read as trunk.
 export const holdsEscape = (word) => /["'\\`\0]/.test(word);
 
 // A word with a `$'…'` backslash that was not decoded: where a git rule compares it, it is unreadable.
