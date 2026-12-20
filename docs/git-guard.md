@@ -55,6 +55,16 @@ A hosting or infrastructure CLI can open a shell in a running production service
 
 An MCP connector for the same provider doesn't go through the shell, so this hook never sees its calls, and it holds its own login. A tool's deny rules match tool names, not their arguments, so they can't say "only this environment". Where the connector can act on the whole account, deny every one of its tools, reads included: a read such as listing variables returns secrets. In Claude Code a deny rule on the server does it (`docs/claude-code.md`, Using it); in Cursor, Copilot and Antigravity, turn the connector off in that tool's MCP settings for any session that should not touch the account.
 
+## Accepted limits
+
+The guard reads one command line, not what a program later runs, so these stay open by design:
+
+- **Scripts, aliases, functions, `eval`, a variable holding a CLI's name (`$CLI up`)**: the line that reaches the hook names none of them as the command, and what a script or alias expands to never passes through it. Closing this would mean reading files and shell state, which is a sandbox's job, not a hook's.
+- **Cost**: every shell command spawns the hook and reads `git-guard.json` before the `git|gh` check. Measured on macOS, 50 runs of `ls -la`: process start is 60 to 100 ms with or without the file, and the config read, rule loading and check take about 0.2 ms in process, far under the 5 ms line, so there is no cache. Revisit if the config grows large.
+- **Shell forms not yet covered** will turn up. Each is a test in `environments.test.mjs` (or `git-guard.test.mjs` for the git rules) first, then the fix; a false refusal of a common command (a commit, a PR body, help) comes before a new bypass.
+
+Backslash line continuations are joined for both the git rules and the environment rule (`joinContinuations` in `shell-parse.mjs`).
+
 ## One core, one adapter per tool
 
 `check(command, cwd)` knows git and shells and nothing about any tool; the protected-environment rule is `environments.mjs` and the config file `config.mjs`. `main()` reads stdin, picks the adapter named by `--tool`, and answers in that tool's dialect:

@@ -7,6 +7,12 @@ const CD_COMMANDS = new Set(["cd", "pushd", "Push-Location", "Set-Location", "sl
 const PUSH_COMMANDS = new Set(["pushd", "Push-Location"]);
 const POP_COMMANDS = new Set(["popd", "Pop-Location"]);
 
+// A backslash before a newline continues the line. The git and environment rules both read the command
+// with it joined, or `git \\\n commit -m x` would split into segments that name no subcommand.
+export function joinContinuations(command) {
+  return command.replace(/\\\r?\n/g, " ");
+}
+
 // Git Bash and WSL write C:\x as /c/x or /mnt/c/x; path.resolve would turn those into C:\c\x.
 export function toNativePath(p) {
   const expanded = p.replace(/^~(?=\/|$)/, homedir());

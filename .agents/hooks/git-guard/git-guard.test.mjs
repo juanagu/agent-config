@@ -88,6 +88,12 @@ after(() => rmSync(home, { recursive: true, force: true }));
 
 describe("trunk protection (any repo)", () => {
   it("blocks a commit on trunk", () => blocked("git commit -m x", plainRepo));
+  it("blocks a commit whose line is continued with a backslash", () => {
+    blocked("git commit \\\n -m x", plainRepo);
+    blocked("git add . \\\r\n && git commit -m x", plainRepo);
+    blocked("git \\\n commit -m x", plainRepo);
+    blocked("git push origin \\\n main", plainRepo);
+  });
   it("blocks a commit on trunk inside a compound command", () => blocked("git add . && git commit -m x", plainRepo));
   it("blocks a local merge on trunk", () => blocked("git merge feat/x", plainRepo));
   it("blocks an implicit push while on trunk", () => blocked("git push", plainRepo));

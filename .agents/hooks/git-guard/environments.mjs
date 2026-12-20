@@ -7,7 +7,7 @@
 // have no end; a word that only mentions the CLI (`grep cli notes`) is the rare false refusal.
 import path from "node:path";
 import { CONFIG_HINT } from "./config.mjs";
-import { splitSegments } from "./shell-parse.mjs";
+import { joinContinuations, splitSegments } from "./shell-parse.mjs";
 
 const HELP_FLAGS = new Set(["--help", "-h", "--version"]);
 const SHELLS = "bash|sh|zsh|dash|ksh|fish|pwsh|powershell";
@@ -201,5 +201,5 @@ function commandLineReason(commandLine, rules) {
 // The reason to refuse a whole command line, or null.
 export function environmentReason(command, rules) {
   if (!rules.length || !mentionsDeclared(command, rules)) return null;
-  return commandLineReason(command.replace(/\\\r?\n/g, " "), rules);
+  return commandLineReason(joinContinuations(command), rules);
 }

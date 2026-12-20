@@ -9,6 +9,7 @@
 //   - in a repo whose mode is poc (../mode.mjs, AGENTS.md → Modes; only the mode file committed on
 //     trunk counts) the two rules above allow commits and plain pushes on trunk; deleting it (`:main`
 //     included) and rewriting it (a force, `+`, --mirror, --prune) stay blocked, and so does the rest
+//   - the git rules read a command with its backslash line continuations joined (shell-parse.mjs)
 //   - no --no-verify, commit -n, or a -c override that disables hooks or signing
 //   - no branch switch in a checkout listed in ~/.config/agent-config/git-guard.json (it serves a dev
 //     server), `gh pr checkout` and `git stash branch` included, and no stash push (a bare `git stash`
@@ -31,6 +32,7 @@ import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
 import { pathKey } from "./path-key.mjs";
 import {
   hasShortFlag,
+  joinContinuations,
   moveDirectory,
   newDirectoryState,
   positionals,
@@ -361,7 +363,7 @@ export function check(command, cwd) {
   if (!/\b(git|gh)\b/.test(command)) return null;
   const state = { config, served: null, branches: new Map() };
   const dirs = newDirectoryState(cwd);
-  for (const segment of splitSegments(command)) {
+  for (const segment of splitSegments(joinContinuations(command))) {
     const toks = tokens(segment);
     if (moveDirectory(dirs, toks)) continue;
     const parsed = parseGit(toks) ?? parseGh(toks);
