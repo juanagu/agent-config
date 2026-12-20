@@ -237,7 +237,7 @@ test("gitPull refuses a detached clone mid-bisect, mid-merge, or whose commits t
     gitIn(clone, "commit", "-q", "-m", "detached work");
     const orphaning = gitPullIn(clone, "v1");
     assert.equal(orphaning.status, 3);
-    assert.match(orphaning.stderr, /not part of v1: updating would leave its commits behind/);
+    assert.match(orphaning.stderr, /no branch or tag holds: updating to v1 would leave its commits behind/);
     assert.ok(existsSync(join(clone, "mine.txt")));
   });
 });
@@ -254,4 +254,49 @@ test("hasCommand accepts a PATH entry wrapped in double quotes", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("withoutGitLocalEnv keeps the config git reads from the environment", () => {
+  const env = withoutGitLocalEnv({ GIT_DIR: "/x", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.a.insteadOf", GIT_CONFIG_VALUE_0: "b", GIT_CONFIG_PARAMETERS: "'a.b=c'", PATH: "/bin" });
+  assert.deepEqual(env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.a.insteadOf", GIT_CONFIG_VALUE_0: "b", GIT_CONFIG_PARAMETERS: "'a.b=c'", PATH: "/bin" });
+});
+
+test("a child started after a variable is set sees it, even when git already ran", () => {
+  const script = "import { gitOriginUrl, run } from " + JSON.stringify(envModule) + ";" +
+    "gitOriginUrl(process.cwd()); process.env.LATE_VARIABLE = 'late';" +
+    "process.exit(run(process.execPath, ['-e', 'process.exit(process.env.LATE_VARIABLE === \"late\" ? 0 : 7)']));";
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: cleanGitEnv() });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("a tag pin on a clone that is on a branch is refused, with the command git accepts for a tag", () => {
+  withClone((clone) => {
+    const origin = join(clone, "..", "origin");
+    gitIn(origin, "tag", "v1");
+    gitIn(clone, "fetch", "-q", "--tags", "origin");
+    const call = "import { refuseOtherBranch, offDefaultBranchWarning } from " + JSON.stringify(envModule) + ";" +
+      "console.log(offDefaultBranchWarning(" + JSON.stringify(clone) + ", 'v1'));" +
+      "try { refuseOtherBranch(" + JSON.stringify(clone) + ", 'v1'); } catch (error) { console.error(error.message); process.exit(3); }";
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", call], { encoding: "utf8", env: cleanGitEnv() });
+    assert.equal(result.status, 3);
+    assert.match(result.stderr, /on branch main, but --repo names v1/);
+    assert.match(result.stderr, /switch --detach v1/);
+    assert.match(result.stdout, /switch --detach v1/);
+    assert.doesNotMatch(result.stdout, /switch v1/);
+  });
+});
+
+test("gitPull leaves a detached HEAD that another branch still holds, and refuses one nothing holds", () => {
+  withClone((clone) => {
+    const origin = join(clone, "..", "origin");
+    gitIn(origin, "tag", "v1");
+    gitIn(clone, "fetch", "-q", "--tags", "origin");
+    writeFileSync(join(clone, "kept.txt"), "work");
+    gitIn(clone, "add", "kept.txt");
+    gitIn(clone, "commit", "-q", "-m", "on a branch");
+    gitIn(clone, "switch", "-q", "--detach");
+    const held = gitPullIn(clone, "v1");
+    assert.equal(held.status, 0, held.stderr);
+    assert.ok(!existsSync(join(clone, "kept.txt")), "v1 is checked out; main still holds the commit");
+  });
 });

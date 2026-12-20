@@ -30,10 +30,10 @@ function isRunnable(file) {
   }
 }
 
-// The hook-exported git variables are dropped once per process, on first use, so a caller that
-// skipped scrubGitLocalEnv (a test in a hook's process) still acts on the clone it names.
-let cleanedEnv = null;
-const cleanEnv = () => (cleanedEnv ??= withoutGitLocalEnv());
+// The hook-exported git variables are dropped from a fresh copy of the current environment on
+// every call, so a caller that skipped scrubGitLocalEnv (a test in a hook's process) still acts
+// on the clone it names, and a variable set later (AGENT_CONFIG_REF) still reaches the child.
+const cleanEnv = () => withoutGitLocalEnv();
 
 // Runs a command sharing the terminal; the exit code comes back, 1 with a message when
 // the command could not be started at all.
@@ -91,9 +91,10 @@ function refuseWhileInProgress(repoDir) {
 function refuseToOrphan(repoDir, pinnedRef) {
   const target = [`refs/tags/${pinnedRef}`, `refs/remotes/origin/${pinnedRef}`, pinnedRef].find((ref) => git(repoDir, ["rev-parse", "-q", "--verify", `${ref}^{commit}`]).status === 0);
   if (!target) return;
-  if (git(repoDir, ["merge-base", "--is-ancestor", "HEAD", target]).status === 0) return;
+  const holders = git(repoDir, ["for-each-ref", "--contains", "HEAD", "--count=1", "refs/heads", "refs/tags", "refs/remotes"]);
+  if (holders.status !== 0 || holders.stdout.trim()) return;
   const head = git(repoDir, ["rev-parse", "--short", "HEAD"]).stdout.trim();
-  throw new Error(`${repoDir} is on a detached HEAD at ${head}, which is not part of ${pinnedRef}: updating would leave its commits behind. Keep them (git -C "${repoDir}" branch <name> HEAD) or switch away, then update again.`);
+  throw new Error(`${repoDir} is on a detached HEAD at ${head}, which no branch or tag holds: updating to ${pinnedRef} would leave its commits behind. Keep them (git -C "${repoDir}" branch <name> HEAD) or switch away, then update again.`);
 }
 
 // A clone on another branch than the one a ref names is the user's to move: it may hold work.
@@ -101,10 +102,17 @@ export function refuseOtherBranch(repoDir, ref) {
   const current = git(repoDir, ["symbolic-ref", "--short", "-q", "HEAD"]);
   if (!ref || current.status !== 0) return;
   const branch = current.stdout.trim();
-  const isBranch = ["refs/heads/", "refs/remotes/origin/"].some((prefix) => git(repoDir, ["show-ref", "--verify", "--quiet", prefix + ref]).status === 0);
-  if (!isBranch || branch === ref) return;
-  throw new Error(`${repoDir} is on branch ${branch}, but --repo names ${ref}. It may hold your work, so it is not switched for you: run git -C "${repoDir}" switch ${ref} and update again.`);
+  const isBranch = isBranchRef(repoDir, ref);
+  if (isBranch ? branch === ref : !isTagRef(repoDir, ref)) return;
+  throw new Error(`${repoDir} is on branch ${branch}, but --repo names ${ref}. It may hold your work, so it is not switched for you: run ${switchCommand(repoDir, ref)} and update again.`);
 }
+
+const refExists = (repoDir, ref) => git(repoDir, ["show-ref", "--verify", "--quiet", ref]).status === 0;
+const isBranchRef = (repoDir, ref) => ["refs/heads/", "refs/remotes/origin/"].some((prefix) => refExists(repoDir, prefix + ref));
+const isTagRef = (repoDir, ref) => refExists(repoDir, `refs/tags/${ref}`);
+
+// git refuses `switch <tag>`: a tag is checked out detached.
+const switchCommand = (repoDir, ref) => `git -C "${repoDir}" switch ${!isBranchRef(repoDir, ref) && isTagRef(repoDir, ref) ? "--detach " : ""}${ref}`;
 
 // The tools' folders link into the clone's working tree, so they serve whatever branch is checked
 // out, and a pull fast-forwards that branch, not the default one. The expected branch is the ref
@@ -122,7 +130,7 @@ export function offDefaultBranchWarning(repoDir, pinnedRef = null) {
   return [
     `Warning: ${repoDir} is on branch ${branch}, not ${defaultBranch}; the installed links serve the checked-out branch.`,
     `Unless the clone is pinned to ${branch} on purpose, move any work on it to a worktree, run`,
-    `git -C "${repoDir}" switch ${defaultBranch}, and run the installer again.`,
+    `${switchCommand(repoDir, defaultBranch)}, and run the installer again.`,
   ].join("\n");
 }
 

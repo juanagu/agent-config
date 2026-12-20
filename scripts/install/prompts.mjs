@@ -1,10 +1,21 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { readJson, writeJson } from "./json.mjs";
 
 const CHOICE_ATTEMPTS = 3;
+
+export const answersFile = (home) => join(home, ".config", "agent-config", "config-install.json");
+
+// The ref the bootstrapper pinned this clone to (--repo url#tag), kept so a later `--update`,
+// run without the bootstrapper, still knows what to return to.
+const PINNED_REF_KEY = "pinnedRef";
+
+export function savedPinnedRef(file) {
+  const ref = existsSync(file) ? readJson(file)[PINNED_REF_KEY] : null;
+  return typeof ref === "string" && ref ? ref : null;
+}
 
 export const canPrompt = () => Boolean(stdin.isTTY && stdout.isTTY);
 
@@ -69,6 +80,10 @@ export function createPrompter({ file, yes, noOptional, ask }) {
     delete saved[key];
   }
 
+  const rememberPinnedRef = (ref) => {
+    saved[PINNED_REF_KEY] = ref;
+  };
+
   const earlier = (key) => (typeof saved[key] === "boolean" ? saved[key] : null);
 
   function save() {
@@ -80,5 +95,5 @@ export function createPrompter({ file, yes, noOptional, ask }) {
     writeJson(file, saved);
   }
 
-  return { confirm, decide, forget, earlier, save, copies, imports, links };
+  return { confirm, decide, forget, earlier, rememberPinnedRef, save, copies, imports, links };
 }

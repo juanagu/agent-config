@@ -150,3 +150,27 @@ test("bootstrap with --repo url#branch refuses to switch a clone on another bran
   assert.equal(second.status, 1);
   assert.match(second.stderr, /is on branch main, but --repo names release.*switch release/);
 });
+
+test("a clone the bootstrapper pinned to a tag keeps that pin for a later install.mjs --update", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("tag", "v1");
+
+  const tmp = freshDir(t, "agent-config-saved-pin-");
+  const clone = join(tmp, "clone");
+  const home = join(tmp, "home");
+  const flags = ["--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"];
+  const env = cleanGitEnv();
+  delete env.AGENT_CONFIG_REF;
+  const first = spawnSync(process.execPath, [bootstrap, "--repo", `${upstream}#v1`, "--dir", clone, "--", ...flags], { encoding: "utf8", env });
+  assert.equal(first.status, 0, first.stderr);
+  const saved = JSON.parse(readFileSync(join(home, ".config", "agent-config", "config-install.json"), "utf8"));
+  assert.equal(saved.pinnedRef, "v1", "the ref reached the installer, set before the bootstrapper's first git call");
+
+  const update = spawnSync(process.execPath, [join(clone, "scripts", "install.mjs"), "--update", ...flags], { encoding: "utf8", env });
+  assert.equal(update.status, 0, update.stderr);
+  assert.doesNotMatch(update.stderr, /pins no ref/);
+});

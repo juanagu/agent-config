@@ -494,14 +494,14 @@ test("explicit --rtk and --no-codegraph beat the defaults and are remembered, on
   const settings = readJson(join(claude, "settings.json"));
   assert.ok(hookCommands(settings).includes("rtk hook claude"));
   assert.equal(settings.permissions, undefined);
-  assert.deepEqual(answers(home), { rtk: true, codegraph: false, context7: false, context7Rule: false });
+  assert.deepEqual(answers(home), { rtk: true, codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
 
   const fresh = freshDir(t);
   assert.equal(claudeHome(clone, fresh, "--no-rtk", "--no-codegraph", "--no-context7").status, 0);
   const created = readJson(join(fresh, ".claude", "settings.json"));
   assert.equal(created.permissions, undefined, "--no-codegraph and --no-context7 are honoured when settings.json is created");
   assert.deepEqual(hookCommands(created), [guardCommand(clone, "claude")]);
-  assert.deepEqual(answers(fresh), { rtk: false, codegraph: false, context7: false, context7Rule: false });
+  assert.deepEqual(answers(fresh), { rtk: false, codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
 });
 
 // Every run here sets --home, so the server is never added for real: the installer prints the
@@ -600,6 +600,24 @@ test("an earlier no saved before the rule had its own question still reads as a 
   assert.equal(run().status, 0);
   assert.equal(readJson(join(home, ".claude", "settings.json")).permissions, undefined);
 });
+test("a no to the server saved after the migration leaves the rule question open", (t) => {
+  const { home, run } = stubClaudeAtRealHome(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(answersFile(home), { context7: false, context7Migrated: true });
+  writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
+  assert.equal(run().status, 0);
+  assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"], "the rule is still offered, and a known server defaults it to yes");
+});
+
+test("an old single answer is copied into the rule's own key once, and marked", (t) => {
+  const { home, run } = stubClaudeAtRealHome(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(answersFile(home), { context7: false });
+  writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
+  assert.equal(run().status, 0);
+  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
+});
+
 test("a failed claude mcp add writes no rule and keeps no yes, so the next run asks again", (t) => {
   const { home, run } = stubClaudeAtRealHome(t, 1);
   const first = run("--context7");

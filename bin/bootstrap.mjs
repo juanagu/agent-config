@@ -27,10 +27,12 @@ try {
   const target = repoArg ? parseRepoArg(repoArg) : cloneTargetFromPackage(readJson(packageJson));
   const dir = resolve(expandHome(dirArg ?? (await chooseDir())));
 
+  // Set before any git call, and read by the installer: its branch warning and --update then
+  // expect the ref named here, not only package.json's.
+  if (target.ref) process.env.AGENT_CONFIG_REF = target.ref;
+
   if (existsSync(join(dir, ".git"))) update(dir, target);
   else clone(dir, target);
-  // The installer's branch warning then expects the ref named here, not only package.json's.
-  if (target.ref) process.env.AGENT_CONFIG_REF = target.ref;
 
   if (!existsSync(join(dir, INSTALLER))) fail(`${dir} has no ${INSTALLER}. Is it a clone of this repo?`);
   process.exit(runNode(join(dir, INSTALLER), passthrough));

@@ -8,12 +8,26 @@ import * as settings from "./settings.mjs";
 
 const SERVER_KEY = "context7";
 const RULE_KEY = "context7Rule";
+// Written with the first server answer in the new format, or when an old one is carried over, so
+// a "no to the server" saved from then on, which leaves the rule question open, is never read
+// as an old answer again.
+const MIGRATED_KEY = "context7Migrated";
+
+// Before the rule had its own question, one answer covered both: a saved no to the server was a
+// no to the rule. Carried over once, into the rule's own key.
+function migrateSingleAnswer(prompter) {
+  const old = prompter.earlier(SERVER_KEY);
+  if (old === null || prompter.earlier(MIGRATED_KEY) !== null) return;
+  if (prompter.earlier(RULE_KEY) === null) prompter.decide(RULE_KEY, old);
+  prompter.decide(MIGRATED_KEY, true);
+}
 
 // Adding the server sends queries to a third party, so it takes a yes (typed, --context7 or
 // --yes). Without a terminal, only the rule is added, for a server already there. Under another
 // --home the real ~/.claude.json is neither read nor written, so only the rule is offered there.
 export async function offerContext7(current, prompter, flags, home) {
   warnLeftovers(home);
+  migrateSingleAnswer(prompter);
   const real = isRealHome(home);
   const found = real ? context7.findServer(home, current) : { state: "elsewhere" };
   const rule = found.state === "plugin" ? context7.PLUGIN_RULE : context7.CONTEXT7_RULE;
@@ -21,8 +35,6 @@ export async function offerContext7(current, prompter, flags, home) {
   if (allowed && found.state !== "absent") return false;
 
   const addsServer = found.state === "absent";
-  // Before this step asked two questions, one answer covered both: a no to the server is a no to the rule.
-  if (!addsServer && flags.context7 === null && !flags.yes && !flags.ask && prompter.earlier(RULE_KEY) === null && prompter.earlier(SERVER_KEY) === false) return false;
   if (addsServer && found.scoped?.length) console.log(`Context7 is configured for one project only (${found.scoped.join(", ")}), so the user-scoped server is still offered.`);
   const key = addsServer ? SERVER_KEY : RULE_KEY;
   const question = addsServer
@@ -30,6 +42,7 @@ export async function offerContext7(current, prompter, flags, home) {
     : "Allow the Context7 MCP tools without a prompt?";
   const known = found.state === "server" || found.state === "plugin";
   const add = flags.context7 !== null ? decideFlag(prompter, key, flags.context7) : await prompter.confirm(key, question, known);
+  if (prompter.earlier(SERVER_KEY) !== null) prompter.decide(MIGRATED_KEY, true);
   if (!add) return false;
 
   if (addsServer && !registerServer()) {
