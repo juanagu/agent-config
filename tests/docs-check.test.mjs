@@ -91,6 +91,39 @@ test("a listed path that is gone fails, in a doc and in a diagram", () => {
   });
 });
 
+test("an error already on the base warns, and one this branch makes still fails", () => {
+  const flow = diagram("API", [{ path: "src/a.cs", line: 1 }]);
+  // The base already has a doc listing a path it lacks and a picture that isn't its JSON's.
+  withRepo({ "docs/old.md": doc("src/gone.cs"), "docs/flow.json": flow, "docs/flow.png": stamped(diagram("Other", [])), "src/a.cs": "1", "docs/a.md": doc("src/a.cs") }, (dir) => {
+    commit(dir, { "src/other.cs": "1" });
+    const result = run(dir);
+    assert.equal(result.status, 0);
+    assert.match(result.stderr, /warning: docs\/old\.md describes code the last commit doesn't have: src\/gone\.cs; already on the base/);
+    assert.match(result.stderr, /warning: docs\/flow\.png was not made from this version of flow\.json; .*already on the base/);
+    assert.doesNotMatch(result.stderr, /ERROR/);
+
+    commit(dir, { "src/a.cs": null });
+    const broken = run(dir);
+    assert.equal(broken.status, 1);
+    assert.match(broken.stderr, /ERROR docs\/a\.md describes code the last commit doesn't have: src\/a\.cs/);
+    assert.match(broken.stderr, /warning: docs\/old\.md/);
+  });
+});
+
+test("editing a doc that is already broken makes the error this branch's", () =>
+  withRepo({ "docs/old.md": doc("src/gone.cs") }, (dir) => {
+    commit(dir, { "docs/old.md": doc("src/gone.cs") + "more\n" });
+    assert.match(run(dir).stderr, /ERROR docs\/old\.md/);
+  }));
+
+test("with no base known every error fails, as before", () =>
+  withRepo({ "docs/old.md": doc("src/gone.cs") }, (dir) => {
+    commit(dir, { "src/other.cs": "1" });
+    const result = run(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /ERROR docs\/old\.md/);
+  }, ""));
+
 test("a code: value that isn't a list warns, and one outside the docs is a site's own field", () =>
   withRepo({ "docs/a.md": "---\ncode: [src/a.cs]\n---\n# A\n", "src/content/promo.md": "---\ncode: SAVE10\n---\nPromo\n" }, (dir) => {
     const result = run(dir);
@@ -234,7 +267,7 @@ test("a diagram whose JSON doesn't parse fails", () =>
     const result = run(dir);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /ERROR docs\/flow\.json can't be read as JSON/);
-  }));
+  }, ""));
 
 test("merging the base doesn't count as re-reading the doc", () => {
   const body = (first, last) => `${doc("src/a.cs")}${first}\n\n2\n\n3\n\n4\n\n${last}\n`;
@@ -267,7 +300,7 @@ test("a diagram with no picture fails, and other JSON is left alone", () =>
     assert.equal(result.status, 1);
     assert.match(result.stderr, /docs\/new\.json has no new\.png beside it/);
     assert.doesNotMatch(result.stderr, /openapi|fixture/);
-  }));
+  }, ""));
 
 test("feature readmes and a code: line outside the frontmatter are left alone", () =>
   withRepo({ "src/sites/feature_readme.md": doc("src/sites"), "docs/guide.md": "# Guide\n\n```yaml\ncode:\n  - gone.cs\n```\n", "src/sites/a.cs": "1" }, (dir) => {
