@@ -134,6 +134,10 @@ test("an advisory with no fix, or only an older major, warns and passes", { skip
   assert.equal(downgrade.status, 0, downgrade.stderr);
   assert.match(downgrade.stdout, /::warning::high eslint-config-next/);
   assert.equal(runStep(t, [DOWNGRADE]).status, 1, "without a lockfile a major is still a fix");
+  const nestedOnly = { packages: { "node_modules/a/node_modules/eslint-config-next": { version: "16.3.8" } } };
+  assert.equal(runStep(t, [DOWNGRADE], nestedOnly).status, 0, "a copy installed only nested is judged too");
+  const olderCopy = { packages: { ...nestedOnly.packages, "node_modules/b/node_modules/eslint-config-next": { version: "13.0.0" } } };
+  assert.equal(runStep(t, [DOWNGRADE], olderCopy).status, 1, "an older copy makes the move a fix again");
 });
 
 test("a repo npm cannot audit is a warning naming the code, at once and without retries", { skip }, (t) => {

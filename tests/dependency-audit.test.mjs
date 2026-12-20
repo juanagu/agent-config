@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 import { auditRepoSafely, guarded, parseArgs, resolveDirs, siblingRepos } from "../.agents/skills/dependency-audit/audit.mjs";
 import { dependabotAlerts, repoSlug } from "../.agents/skills/dependency-audit/dependabot.mjs";
 import { evaluatePin, latestSecurity } from "../.agents/skills/dependency-audit/node-runtime.mjs";
-import { auditNpm, fixKind, parseAuditOutput, runNpmAudit } from "../.agents/skills/dependency-audit/npm-audit.mjs";
+import { auditNpm, fixKind, installedVersions, parseAuditOutput, runNpmAudit } from "../.agents/skills/dependency-audit/npm-audit.mjs";
 import { auditNpmProjects, findLockfileDirs, findNpmDirs } from "../.agents/skills/dependency-audit/npm-projects.mjs";
 import { dockerVersions, findPins, workflowVersions } from "../.agents/skills/dependency-audit/pins.mjs";
 import { freshDir } from "./support/fixture-clone.mjs";
@@ -74,6 +74,17 @@ test("fixKind: true is a patch or minor, a major is a major, an older version th
   assert.equal(fixKind({ name: "vitest", version: "4.1.11", isSemVerMajor: true }, LOCK), "major");
   assert.equal(fixKind({ name: "eslint-config-next", version: "14.2.35", isSemVerMajor: true }, LOCK), "downgrade");
   assert.equal(fixKind({ name: "next", version: "16.0.4", isSemVerMajor: false }, LOCK), "patch-minor");
+});
+
+test("fixKind looks at nested copies: a downgrade only when every installed copy is newer", () => {
+  const lock = { packages: { "": {}, "node_modules/a/node_modules/semver": { version: "7.5.0" }, "node_modules/b/node_modules/semver": { version: "6.3.0" }, "node_modules/only-nested/node_modules/x": { version: "3.0.0" } } };
+  assert.equal(fixKind({ name: "x", version: "2.0.0", isSemVerMajor: true }, lock), "downgrade", "installed only nested");
+  assert.equal(fixKind({ name: "semver", version: "7.5.4", isSemVerMajor: false }, lock), "patch-minor");
+  assert.equal(fixKind({ name: "semver", version: "6.4.0", isSemVerMajor: true }, lock), "major", "one copy is older, so it is a move forward for it");
+  assert.equal(fixKind({ name: "semver", version: "5.0.0", isSemVerMajor: true }, lock), "downgrade");
+  assert.equal(fixKind({ name: "absent", version: "1.0.0", isSemVerMajor: true }, lock), "major");
+  assert.equal(installedVersions(lock, "semver").length, 2);
+  assert.deepEqual(installedVersions({ packages: { "node_modules/s": { version: "1.0.0" }, "node_modules/p/node_modules/s": { version: "2.0.0" } } }, "s"), ["1.0.0", "2.0.0"]);
 });
 
 test("auditNpm splits production from dev and triages each finding", async (t) => {

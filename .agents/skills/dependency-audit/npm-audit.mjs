@@ -59,16 +59,21 @@ export function readLock(dir) {
   }
 }
 
-const installedVersion = (lock, name) => lock?.packages?.[`node_modules/${name}`]?.version ?? null;
+// Every installed copy of a package: the top-level one first, then each nested one.
+export function installedVersions(lock, name) {
+  const top = `node_modules/${name}`;
+  const paths = Object.keys(lock?.packages ?? {}).filter((path) => path === top || path.endsWith(`/${top}`));
+  return paths.sort((a, b) => Number(b === top) - Number(a === top)).map((path) => lock.packages[path].version).filter(Boolean);
+}
 
 // What a fix costs. npm's `fixAvailable` is true (a semver-compatible update), false, or the
-// top-level package to move and the version to move it to. A move to an older version than the
-// one installed (npm offering an old major) is no fix at all.
+// top-level package to move and the version to move it to. A move to an older version than every
+// installed copy (npm offering an old major) is no fix at all.
 export function fixKind(fixAvailable, lock) {
   if (fixAvailable === true) return "patch-minor";
   if (!fixAvailable || typeof fixAvailable !== "object") return "none";
-  const current = installedVersion(lock, fixAvailable.name);
-  if (current && compareVersions(fixAvailable.version, current) < 0) return "downgrade";
+  const installed = installedVersions(lock, fixAvailable.name);
+  if (installed.length && installed.every((current) => compareVersions(fixAvailable.version, current) < 0)) return "downgrade";
   if (fixAvailable.isSemVerMajor) return "major";
   return "patch-minor";
 }
@@ -82,7 +87,7 @@ function advisories(vulnerability) {
 export function findingsFrom(report, lock, prodNames) {
   return Object.values(report.vulnerabilities ?? {}).map((v) => ({
     package: v.name,
-    installed: installedVersion(lock, v.name),
+    installed: installedVersions(lock, v.name)[0] ?? null,
     severity: v.severity,
     scope: prodNames.has(v.name) ? "production" : "dev",
     direct: Boolean(v.isDirect),
