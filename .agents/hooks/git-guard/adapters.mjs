@@ -5,6 +5,9 @@ const CLAUDE_SHELLS = new Set(["Bash", "PowerShell"]);
 const COPILOT_SHELLS = new Set(["bash", "powershell", "Bash"]);
 const ANTIGRAVITY_SHELL = "run_command";
 const CLAUDE_MCP_PREFIX = "mcp__";
+// Cursor's two events share one payload shape; only the event name says which call it is, so anything
+// else goes through the shell rules.
+const CURSOR_MCP_EVENT = "beforeMCPExecution";
 
 // An MCP call as the database rule reads it: the tool's full name, its input, and other text that names
 // the server (a URL, a launch command) which the tool pattern is tested against too.
@@ -45,7 +48,7 @@ export const ADAPTERS = {
   // `continue` stays true: deny this command, not the agent.
   cursor: {
     read: (input) => {
-      if (input.tool_name) return mcpCall(`${input.mcp_server_name ?? ""}__${input.tool_name}`, input.tool_input, [input.url, input.mcp_server_url, input.command]);
+      if (input.hook_event_name === CURSOR_MCP_EVENT) return mcpCall(`${input.mcp_server_name ?? ""}__${input.tool_name}`, input.tool_input, [input.url, input.mcp_server_url, input.command]);
       return { command: input.command ?? "", cwd: input.cwd };
     },
     deny: (reason) => denyJson({ continue: true, permission: "deny", user_message: reason, agent_message: reason }),

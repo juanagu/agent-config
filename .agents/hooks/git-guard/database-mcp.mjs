@@ -21,14 +21,33 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A name inside a longer identifier (`prod-db-staging`) is another database.
 const mentions = (text, name) => new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`, "i").test(text);
 
+// Cursor hands the input over as a JSON string; one that does not parse is read as the text it is.
+function parseInput(input) {
+  if (typeof input !== "string") return input ?? {};
+  try {
+    return JSON.parse(input);
+  } catch {
+    return input;
+  }
+}
+
+// Every string value and key, parsed, so an escape such as `\n` is no word character before a name.
+function stringsIn(value) {
+  if (typeof value === "string") return [value];
+  if (typeof value === "number") return [String(value)];
+  if (Array.isArray(value)) return value.flatMap(stringsIn);
+  if (value && typeof value === "object") return Object.entries(value).flatMap(([k, v]) => [k, ...stringsIn(v)]);
+  return [];
+}
+
 // The reason to refuse an MCP call, or null. Costs one property read when no database is protected.
 export function mcpDatabaseReason(toolName, toolInput, config, hints = []) {
   const rules = loadDatabaseRules(config);
   if (!rules.length) return null;
   const pattern = toolPattern(config);
   if (![toolName ?? "", ...hints].some((text) => pattern.test(text))) return null;
-  const text = typeof toolInput === "string" ? toolInput : JSON.stringify(toolInput ?? {});
-  const name = rules.flatMap((r) => [...r.names]).find((n) => mentions(text, n));
+  const texts = stringsIn(parseInput(toolInput));
+  const name = rules.flatMap((r) => [...r.names]).find((n) => texts.some((t) => mentions(t, n)));
   if (!name) return null;
   return `${toolName} names ${name}, a protected database (listed in ${CONFIG_HINT}), and would act on its remote. If it is meant, ask the user to run it themselves.`;
 }

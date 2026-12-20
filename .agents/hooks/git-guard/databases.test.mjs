@@ -180,6 +180,17 @@ describe("production-only package scripts", () => {
     blocked("pnpm db:prod");
     blocked("bash -c 'npm run db:prod'");
   });
+  it("does not let a flag's value that is a lifecycle word hide the script", () => {
+    blocked("pnpm --filter test run db:prod");
+    blocked("pnpm -F start run db:prod");
+    blocked("npm -w test run db:prod");
+    blocked("npm --workspace test run db:prod");
+    blocked("npm --prefix start run db:prod");
+    blocked("yarn --cwd test run db:prod");
+    blocked("bun --cwd test run db:prod");
+    blocked("pnpm -w test run db:prod");
+    allowed("pnpm --filter db:prod run build");
+  });
   it("blocks a script with args only when it carries them", () => {
     blocked("npm run migrate -- --env production");
     blocked("pnpm run migrate --env=production");
@@ -269,21 +280,31 @@ describe("Cloudflare MCP tools", () => {
     assert.equal(mcp(API, { code: ID }).status, 2);
     writeConfig({ protectedDatabases: [ENTRY] });
   });
+  it("treats a beforeShellExecution payload that also carries tool_name as a shell call", () => {
+    const r = hook({ hook_event_name: "beforeShellExecution", command: "wrangler d1 execute acme-prod --remote", tool_name: "Shell", cwd }, "cursor");
+    assert.equal(JSON.parse(r.stdout).permission, "deny");
+  });
   it("reads Cursor's beforeMCPExecution payload, whose input is a JSON string", () => {
-    const call = { tool_name: "d1_database_query", mcp_server_name: "cloudflare", tool_input: JSON.stringify({ database_id: ID }) };
+    const call = { hook_event_name: "beforeMCPExecution", tool_name: "d1_database_query", mcp_server_name: "cloudflare", tool_input: JSON.stringify({ database_id: ID }) };
     const r = hook(call, "cursor");
     assert.equal(r.status, 0);
     assert.equal(JSON.parse(r.stdout).permission, "deny");
     assert.equal(hook({ ...call, tool_input: "{}" }, "cursor").stdout, "");
   });
   it("tests Cursor's <server>__<tool> name and the server's url or command against the pattern", () => {
-    const call = { tool_name: "d1_database_query", mcp_server_name: "cf", tool_input: JSON.stringify({ database_id: ID }) };
+    const call = { hook_event_name: "beforeMCPExecution", tool_name: "d1_database_query", mcp_server_name: "cf", tool_input: JSON.stringify({ database_id: ID }) };
     assert.equal(hook(call, "cursor").stdout, "", "a server named cf misses the default pattern");
     assert.equal(JSON.parse(hook({ ...call, url: "https://mcp.cloudflare.com/mcp" }, "cursor").stdout).permission, "deny");
     assert.equal(JSON.parse(hook({ ...call, command: "npx @cloudflare/mcp-server" }, "cursor").stdout).permission, "deny");
     writeConfig({ protectedDatabases: [ENTRY], protectedDatabaseMcpTools: "^cf__" });
     assert.equal(JSON.parse(hook(call, "cursor").stdout).permission, "deny");
     writeConfig({ protectedDatabases: [ENTRY] });
+  });
+  it("sees a protected name right after a JSON escape", () => {
+    assert.equal(mcp(API, { code: "const x = 1;\nacme-prod" }).status, 2);
+    assert.equal(mcp(API, { code: "a\tacme-prod" }).status, 2);
+    assert.equal(hook({ hook_event_name: "beforeMCPExecution", tool_name: "d1_database_query", mcp_server_name: "cloudflare", tool_input: JSON.stringify({ code: "x;\nacme-prod" }) }, "cursor").stdout.includes("deny"), true);
+    assert.equal(mcp(API, { code: "x;\nacme-prod-copy" }).status, 0);
   });
   it("lets a shell call through the MCP path untouched", () => allowed("ls"));
 });

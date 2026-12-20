@@ -15,6 +15,14 @@ const MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 // the `start` script, and `npm test db:prod` runs `test` with an argument).
 const RUN_VERBS = new Set(["run", "run-script", "rum", "urn"]);
 const LIFECYCLE_SCRIPTS = new Set(["test", "t", "tst", "start", "stop", "restart"]);
+// Flags whose next word is a value (a package filter, a directory), never the script, per manager: pnpm's
+// `-w` is a boolean while npm's takes a workspace.
+const MANAGER_VALUE_FLAGS = {
+  npm: new Set(["--prefix", "-w", "--workspace", "-C", "--cwd", "--dir"]),
+  pnpm: new Set(["--filter", "-F", "--dir", "-C", "--prefix", "--workspace-dir", "--cwd"]),
+  yarn: new Set(["--cwd", "--filter", "-F", "--dir", "-C", "--prefix"]),
+  bun: new Set(["--cwd", "--filter", "-F", "--dir", "-C", "--prefix"]),
+};
 const ENV_ASSIGNMENT = /^CLOUDFLARE_ENV=(.*)$/s;
 const ENV_FLAGS = ["--env", "-e"];
 // Wrangler 4.x: these act on the local database unless `--remote` is given; every other subcommand that
@@ -140,15 +148,29 @@ function carriesArgs(callWords, required) {
 // itself; npm calls nothing else a script. yarn, pnpm and bun also take a bare script name, kept as a
 // candidate wherever it sits because a flag's value may come first. `bun test` is bun's own test runner.
 function scriptCandidates(manager, own) {
-  const at = own.findIndex((a) => RUN_VERBS.has(a) || LIFECYCLE_SCRIPTS.has(a));
+  const verb = own.findIndex((a) => RUN_VERBS.has(a));
+  if (verb >= 0) return own.slice(verb + 1);
+  const at = own.findIndex((a) => LIFECYCLE_SCRIPTS.has(a));
   if (at < 0) return manager === "npm" ? [] : own;
-  if (RUN_VERBS.has(own[at])) return own.slice(at + 1);
   return manager === "bun" && own[at] === "test" ? [] : [own[at]];
+}
+
+// The words before `--` that are not flags, with the value of a value-taking flag dropped so a package
+// named `test` after `--filter` is not read as the lifecycle script.
+function positionalWords(manager, args) {
+  const end = args.includes("--") ? args.indexOf("--") : args.length;
+  const valueFlags = MANAGER_VALUE_FLAGS[manager];
+  const words = [];
+  for (let i = 0; i < end; i++) {
+    if (!args[i].startsWith("-")) words.push(lower(args[i]));
+    else if (valueFlags.has(lower(args[i]))) i++;
+  }
+  return words;
 }
 
 function scriptReason(raws, start, rules, manager) {
   const args = argsFrom(raws, start);
-  const own = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length).filter((a) => !a.startsWith("-")).map(lower);
+  const own = positionalWords(manager, args);
   const callWords = argWords(args);
   const candidates = scriptCandidates(manager, own);
   const script = rules.flatMap((r) => r.scripts).find((s) => candidates.includes(s.name) && carriesArgs(callWords, s.args));
