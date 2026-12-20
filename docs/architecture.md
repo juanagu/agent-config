@@ -48,7 +48,7 @@ agent-config/
 | Standards | `AGENTS.md` natively (v2.1.277+), or through `CLAUDE.md`'s `@AGENTS.md` import | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` |
 | Skills | `.claude/skills/` | `.agents/skills/` | `.agents/skills/` | `.agents/skills/` |
 | Agents | `.claude/agents/*.md` | `.cursor/agents/*.md` | `.github/agents/*.agent.md` | `.agents/agents/*.md` |
-| Hook registration | `.claude/settings.json` → `hooks.PreToolUse` | `.cursor/hooks.json` → `beforeShellExecution` | `.github/hooks/git-guard.json` → `preToolUse` | `.agents/hooks.json` → `PreToolUse` |
+| Hook registration | `.claude/settings.json` → `hooks.PreToolUse` | `.cursor/hooks.json` → `beforeShellExecution`, `beforeMCPExecution` | `.github/hooks/git-guard.json` → `preToolUse` | `.agents/hooks.json` → `PreToolUse` |
 | Hook code | `.agents/hooks/git-guard/` | same | same | same |
 | Dependency-audit, disk-space and mode nudges (user level) | `~/.claude/settings.json` → `hooks.SessionStart` | `~/.cursor/hooks.json` → `sessionStart` | `~/.copilot/hooks/audit-nudge.json`, `disk-nudge.json` and `mode-nudge.json` → `sessionStart` | `~/.gemini/config/hooks.json` → `SessionStart` |
 | Mode | `.agents/mode.json` in the project, else `~/.config/agent-config/mode.json` | same | same | same |

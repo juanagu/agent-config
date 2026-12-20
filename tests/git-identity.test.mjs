@@ -46,18 +46,16 @@ function identitySetup(t, gitconfig, github = GITHUB) {
   const home = freshDir(t);
   const file = join(home, ".gitconfig");
   if (gitconfig !== null) writeFileSync(file, gitconfig);
-  const warn = t.mock.method(console, "warn", () => {});
   const run = () => {
-    checkGitIdentity(home, { findGithubUser: () => github });
+    const warning = checkGitIdentity(home, { findGithubUser: () => github });
     assert.equal(existsSync(file) ? readFileSync(file, "utf8") : null, gitconfig, "the check never writes .gitconfig");
-    return warn.mock.calls.map((call) => call.arguments[0]);
+    return warning ? [warning] : [];
   };
   return { home, run };
 }
 
 test("an unset email warns with the noreply command, filled in from gh or with placeholders", (t) => {
   assert.ok(identitySetup(t, null).run()[0].includes(`git config --global user.email "${NOREPLY}"`));
-  t.mock.restoreAll();
   const [message] = identitySetup(t, "[core]\n\tautocrlf = false\n", null).run();
   assert.match(message, /has no global user\.email/);
   assert.match(message, /<id>\+<login>/);
@@ -65,7 +63,6 @@ test("an unset email warns with the noreply command, filled in from gh or with p
 
 test("a .local email is flagged and a real domain is not", (t) => {
   assert.match(identitySetup(t, "[user]\n\temail = juani@box.local\n").run()[0], /juani@box\.local, a machine default/);
-  t.mock.restoreAll();
   assert.deepEqual(identitySetup(t, "[user]\n\temail = me@juani.dev\n").run(), []);
 });
 
@@ -73,6 +70,18 @@ test("an email set in an included file counts as set", (t) => {
   const other = join(freshDir(t), "identity.gitconfig");
   writeFileSync(other, "[user]\n\temail = me@juani.dev\n");
   assert.deepEqual(identitySetup(t, `[include]\n\tpath = ${other.replaceAll("\\", "/")}\n`).run(), []);
+});
+
+test("an address with a trailing dot is read as the host it names", () => {
+  assert.equal(identityProblem("juani@Juans-MacBook.local."), "machine");
+  assert.equal(identityProblem("juani@Juans-MacBook."), "machine");
+  assert.equal(identityProblem("me@juani.dev."), null);
+});
+
+test("includeIf excuses an unset identity but not a machine address in the base file", (t) => {
+  assert.deepEqual(identitySetup(t, '[includeIf "gitdir:~/work/"]\n\tpath = ~/.gitconfig-work\n').run(), []);
+  assert.ok(identitySetup(t, '[includeif "gitdir:~/work/"]\n\tpath = ~/.gitconfig-work\n[user]\n\temail = me@box.local\n').run()[0].includes("me@box.local"));
+  assert.match(identitySetup(t, "[core]\n\tautocrlf = false\n").run()[0], /has no global user\.email/);
 });
 
 test("user.useConfigOnly skips the check, even with no email", (t) => {

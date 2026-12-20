@@ -5,12 +5,11 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { linkRepoAgents } from "./agents.mjs";
-import * as context7 from "./context7.mjs";
+import { offerContext7 } from "./context7-offer.mjs";
 import { hasCommand } from "./env.mjs";
 import { readJson, writeJson } from "./json.mjs";
 import { createLinker } from "./link.mjs";
 import * as nudge from "./nudge.mjs";
-import { isRealHome } from "./paths.mjs";
 import * as settings from "./settings.mjs";
 import { linkRepoSkills } from "./skills.mjs";
 import { globalTargets } from "./targets.mjs";
@@ -28,20 +27,23 @@ export async function installGlobal(tool, repoDir, home, prompter, flags) {
   // Everything that must parse is read first, so a broken file leaves the folder as it was.
   const current = tool === "claude" ? settings.readSettings(target.dir) : readHookFiles(tool, target, home);
   mkdirSync(target.dir, { recursive: true });
-  const linker = createLinker(target.dir, prompter.copies, prompter.imports, prompter.links);
+  const linker = createLinker(target.dir, prompter.copies, prompter.imports, prompter.links, prompter.origins);
   const agents = linkRepoAgents(linker, repoDir, target.agents);
   mkdirSync(target.skillsDir, { recursive: true });
-  linkRepoSkills(linker, repoDir, target.skillsDir);
+  const droppedSkills = linkRepoSkills(linker, repoDir, target.skillsDir);
   const swept = linker.sweepBrokenLinks(target.skillsDir);
   if (tool === "claude") await installClaude(repoDir, home, target, linker, current, prompter, flags);
   else await installRegistration(tool, repoDir, target, linker, current, prompter, flags);
   console.log(`Linked ${target.dir} to ${repoDir} (${tool}${agents.copied ? "; agents copied, since file links need a privilege here" : ""}).`);
   if (agents.removed.length) console.log(`Removed agents the clone no longer has: ${agents.removed.join(", ")}`);
+  if (droppedSkills.length) console.log(`Removed links to skills the clone no longer has: ${droppedSkills.join(", ")}`);
   if (swept.removed.length) console.log(`Removed broken skill links: ${swept.removed.join(", ")}`);
+  if (agents.edited.length) console.log(`Left agents the clone no longer has, since you edited them, in ${target.agents.dir}: ${agents.edited.join(", ")}. Remove them if you no longer need them.`);
   for (const [dir, names] of [[target.skillsDir, swept.left], [target.agents.dir, agents.left]]) {
     if (names.length) console.log(`Left broken links the installer has no record of, in ${dir}: ${names.join(", ")}. Remove them if you no longer need them.`);
   }
   if (NOTES[tool]) console.log(NOTES[tool]);
+  for (const path of linker.repointedLinks()) console.log(`Left ${path}: you pointed it elsewhere, and the clone has an entry of that name. Remove the link to have it follow the clone.`);
   const backup = linker.backupDir();
   if (backup) console.log(`Replaced files were moved to ${backup}`);
   return { linker, skillsDir: target.skillsDir };
@@ -74,20 +76,20 @@ async function installRegistration(tool, repoDir, target, linker, hooks, prompte
   const guarded = settings.registerGuard(hooks.files.get(hooks.guardFile), registration);
   const next = new Map(hooks.files).set(hooks.guardFile, guarded.value);
   const changed = new Set(guarded.changed ? [hooks.guardFile] : []);
-  const ownedBy = new Map();
+  const registeredIn = new Map();
   for (const item of nudge.NUDGES) {
     const file = hooks.nudgeFiles.get(item.id);
     if (await applyNudge(item, tool, repoDir, next.get(file), prompter, flags)) changed.add(file);
-    ownedBy.set(file, item);
+    registeredIn.set(file, [...(registeredIn.get(file) ?? []), item]);
   }
-  for (const file of changed) writeHookFile(file, next.get(file), tool, ownedBy.get(file));
+  for (const file of changed) writeHookFile(file, next.get(file), tool, registeredIn.get(file) ?? []);
 }
 
 // A nudge's own file (Copilot's) is deleted once taking the nudge out leaves nothing else in it;
-// hooks the user added there keep it. `item` is the nudge a file belongs to, if any.
-function writeHookFile(file, value, tool, item) {
+// hooks the user added there keep it. `items` are the nudges registered in the file.
+function writeHookFile(file, value, tool, items) {
   const existed = existsSync(file);
-  if (item && nudge.nudgeTarget(item, tool).ownFile && nudge.onlySeedKeys(value, item, tool)) {
+  if (items.length && nudge.isEmptyOwnFile(value, items, tool)) {
     if (existed) rmSync(file);
     if (existed) console.log(`Removed ${file}.`);
     return;
@@ -144,63 +146,42 @@ async function offerAttribution(current, prompter) {
 }
 
 // A hook for a binary that is missing fails on every shell call, so --yes adds it only
-// when rtk is there, and an explicit yes gets a warning.
-async function offerRtk(current, prompter, flags) {
+// when rtk is there, and an explicit yes gets a warning. PATH is probed only when an answer or
+// the warning needs it.
+export async function offerRtk(current, prompter, flags, isInstalled = hasCommand) {
   if (settings.hasHook(current, settings.RTK_NEEDLE)) return false;
-  const installed = hasCommand("rtk");
+  const installed = once(() => isInstalled("rtk"));
   let add;
   if (flags.rtk !== null) add = prompter.decide("rtk", flags.rtk);
-  else if (flags.yes) add = installed;
-  else add = await prompter.confirm("rtk", `Add the rtk hook, which compresses shell output (rtk is ${installed ? "" : "not "}on PATH, ${RTK_URL})?`, installed);
+  else if (flags.yes) add = installed();
+  else add = await prompter.confirm("rtk", `Add the rtk hook, which compresses shell output (rtk is ${installed() ? "" : "not "}on PATH, ${RTK_URL})?`, installed());
   if (!add) return false;
-  if (!installed) console.log(`rtk is not on PATH: its hook fails on every shell call until it is installed (${RTK_URL}).`);
+  if (!installed()) console.log(`rtk is not on PATH: its hook fails on every shell call until it is installed (${RTK_URL}).`);
   settings.addHook(current, settings.RTK_MATCHER, settings.RTK_COMMAND);
   return true;
 }
 
-async function offerCodegraph(current, prompter, flags) {
+export async function offerCodegraph(current, prompter, flags, isInstalled = hasCommand) {
   if (settings.hasAllowRule(current, settings.CODEGRAPH_RULE)) return false;
-  const installed = hasCommand("codegraph");
-  const note = installed ? "codegraph is on PATH" : "codegraph is not on PATH; the rule is harmless until it is";
-  const add = flags.codegraph !== null ? prompter.decide("codegraph", flags.codegraph) : await prompter.confirm("codegraph", `Allow the CodeGraph MCP tools without a prompt (${note})?`, installed);
+  let add;
+  if (flags.codegraph !== null) add = prompter.decide("codegraph", flags.codegraph);
+  else {
+    const installed = isInstalled("codegraph");
+    const note = installed ? "codegraph is on PATH" : "codegraph is not on PATH; the rule is harmless until it is";
+    add = await prompter.confirm("codegraph", `Allow the CodeGraph MCP tools without a prompt (${note})?`, installed);
+  }
   if (!add) return false;
   settings.addAllowRule(current, settings.CODEGRAPH_RULE);
   return true;
 }
 
-// Context7 serves the library docs the standards send an agent to. One answer covers the server
-// and the rule that lets its tools run without a prompt; with the server already there, the
-// question is about the rule alone. Adding the server sends queries to a third party, so it takes
-// a yes (typed, --context7 or --yes): a run without a terminal adds only the rule, for a server
-// already there.
-async function offerContext7(current, prompter, flags, home) {
-  warnContext7Leftovers(home);
-  const registered = context7.isRegistered(home);
-  const allowed = settings.hasAllowRule(current, context7.CONTEXT7_RULE);
-  if (registered && allowed) return false;
-  const question = registered
-    ? "Allow the Context7 MCP tools without a prompt?"
-    : "Add Context7, an MCP server for current library docs (no key needed), and allow its tools without a prompt?";
-  const add = flags.context7 !== null ? prompter.decide("context7", flags.context7) : await prompter.confirm("context7", question, registered);
-  if (!add) return false;
-  if (!registered) registerContext7(home);
-  if (allowed) return false;
-  settings.addAllowRule(current, context7.CONTEXT7_RULE);
-  return true;
-}
-
-// `claude mcp add` writes the real ~/.claude.json, so a run with another --home only says how.
-function registerContext7(home) {
-  const manual = `Add it with: ${context7.ADD_COMMAND}`;
-  if (!isRealHome(home)) console.log(`--home is not your home directory: Context7 was not added to the real ~/.claude.json. ${manual}`);
-  else if (!hasCommand("claude")) console.log(`The claude CLI is not on PATH: Context7 was not added. ${manual}`);
-  else if (!context7.register()) console.log(`claude mcp add failed: Context7 was not added. ${manual}`);
-}
-
-// The files are the user's, so they are named, never deleted.
-function warnContext7Leftovers(home) {
-  const found = context7.setupLeftovers(home);
-  if (found.length) console.log(`Context7's own setup left ${found.join(" and ")}: they tell the agent to always query Context7, against the standards' order. Delete them (docs/claude-code.md, Library docs).`);
+function once(compute) {
+  let value;
+  let done = false;
+  return () => {
+    if (!done) [value, done] = [compute(), true];
+    return value;
+  };
 }
 
 // A session-start nudge, for every tool: --no-<name>-nudge takes it out and records the no; an

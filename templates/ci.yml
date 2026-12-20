@@ -144,13 +144,18 @@ jobs:
             if (!report || typeof report.vulnerabilities !== "object") process.exit(2);
             let lock = {};
             try { lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8")); } catch {}
-            const installed = (name) => lock.packages?.["node_modules/" + name]?.version;
+            // The top-level copy is the one a move of `name` changes; nested copies count only when there is none.
+            const installed = (name) => {
+              const top = (lock.packages ?? {})["node_modules/" + name];
+              if (top) return top.version ? [top.version] : [];
+              return Object.entries(lock.packages ?? {}).filter(([path]) => path.endsWith("/node_modules/" + name)).map(([, entry]) => entry.version).filter(Boolean);
+            };
             const older = (a, b) => {
               const [x, y] = [a, b].map((v) => String(v).split(".").map((n) => parseInt(n, 10) || 0));
               for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
               return false;
             };
-            const fixable = (fix) => fix === true || (Boolean(fix) && typeof fix === "object" && !(installed(fix.name) && older(fix.version, installed(fix.name))));
+            const fixable = (fix) => fix === true || (Boolean(fix) && typeof fix === "object" && !(installed(fix.name).length && installed(fix.name).every((v) => older(fix.version, v))));
             let failing = 0;
             for (const v of Object.values(report.vulnerabilities)) {
               if (v.severity !== "high" && v.severity !== "critical") continue;

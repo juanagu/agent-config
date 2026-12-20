@@ -41,8 +41,8 @@ Antigravity's `tools` key is left out on purpose: its docs warn that an unmapped
 
 | Tool | Registration file | Event, matcher | Payload read | Deny answer | Source |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | `.claude/settings.json`, `~/.claude/settings.json` | `PreToolUse`, `Bash\|PowerShell` | `tool_name`, `tool_input.command`, `cwd` | exit 2, reason on stderr | [Hooks](https://code.claude.com/docs/en/hooks) |
-| Cursor | `.cursor/hooks.json`, `~/.cursor/hooks.json` | `beforeShellExecution`, regex on the command | `command`, `cwd` | `{"continue":true,"permission":"deny","user_message","agent_message"}` (the shape of Cursor's own block-git example) | [Hooks](https://cursor.com/docs/agent/hooks) |
+| Claude Code | `.claude/settings.json`, `~/.claude/settings.json` | `PreToolUse`, `Bash\|PowerShell\|mcp__.*` | `tool_name`, `tool_input.command`, `cwd` | exit 2, reason on stderr | [Hooks](https://code.claude.com/docs/en/hooks) |
+| Cursor | `.cursor/hooks.json`, `~/.cursor/hooks.json` | `beforeShellExecution`, regex on the command; `beforeMCPExecution` | `command`, `cwd`; for MCP `tool_name`, `tool_input`, `mcp_server_name` | `{"continue":true,"permission":"deny","user_message","agent_message"}` (the shape of Cursor's own block-git example) | [Hooks](https://cursor.com/docs/agent/hooks) |
 | GitHub Copilot | `.github/hooks/*.json`, `~/.copilot/hooks/*.json` | `preToolUse`, `bash\|powershell` | `toolName`, `toolArgs.command`, `cwd` | `{"permissionDecision":"deny","permissionDecisionReason"}` | [CLI hooks reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference) |
 | Antigravity CLI | `.agents/hooks.json`, `~/.gemini/config/hooks.json` | `PreToolUse`, `run_command` | `toolCall.name`, `toolCall.args.CommandLine`, `toolCall.args.Cwd` | `{"decision":"deny","reason"}` | [Hooks](https://antigravity.google/docs/hooks?tab=cli) |
 

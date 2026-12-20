@@ -2,12 +2,14 @@
 // Pre-shell hook for Claude Code, Cursor, GitHub Copilot and Antigravity CLI (`--tool <name>`, default
 // claude; docs/architecture.md has the table). Enforces the mechanical half of the trunk-based workflow in
 // AGENTS.md so it never depends on the model remembering a sentence:
-//   - no commit, merge, rebase, cherry-pick, revert or am while on trunk
+//   - no commit, merge, rebase, cherry-pick, revert or am while on trunk, except their --abort and
+//     --quit, which write no commit (--continue and --skip do, so they stay refused)
 //   - no push straight to trunk, no force-push to or deletion of it, no bare push from a branch whose
 //     upstream is trunk (it lands there under push.default=upstream)
 //   - in a repo whose mode is poc (../mode.mjs, AGENTS.md → Modes; only the mode file committed on
 //     trunk counts) the two rules above allow commits and plain pushes on trunk; deleting it (`:main`
 //     included) and rewriting it (a force, `+`, --mirror, --prune) stay blocked, and so does the rest
+//   - a line continuation is joined where the command is split (shell-parse.mjs), as the shell does
 //   - no --no-verify, commit -n, or a -c override that disables hooks or signing
 //   - no branch switch in a checkout listed in ~/.config/agent-config/git-guard.json (it serves a dev
 //     server), `gh pr checkout` and `git stash branch` included, and no stash push (a bare `git stash`
@@ -18,6 +20,11 @@
 //     worktrees and sessions, so only a tagged entry applied by hash is safe
 //   - no deploy or infrastructure CLI declared under protectedEnvironments in the same file acting on a
 //     protected environment, or naming none, outside its read-only subcommands (environments.mjs)
+//   - no `wrangler d1` call reaching the remote of a database listed under protectedDatabases (by name,
+//     id, or its binding under a protected --env; --local and --preview stay allowed), and no
+//     `npm|pnpm|yarn|bun run` of a script listed there as production-only (databases.mjs)
+//   - no Cloudflare MCP tool call whose input mentions such a database (database-mcp.mjs; Claude Code and
+//     Cursor, the tools whose hooks see MCP calls)
 // The decision (`check`) is tool-agnostic; adapters.mjs holds each tool's payload and deny shape.
 // Any error in the hook itself fails open.
 import { execFileSync } from "node:child_process";
@@ -26,9 +33,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ADAPTERS } from "./adapters.mjs";
 import { CONFIG_HINT, readConfig } from "./config.mjs";
+import { mcpDatabaseReason } from "./database-mcp.mjs";
+import { databaseReason, loadDatabaseRules } from "./databases.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
+import { pathKey } from "./path-key.mjs";
 import {
   hasShortFlag,
+  foldContinuations,
   moveDirectory,
   newDirectoryState,
   positionals,
@@ -40,6 +51,10 @@ import {
 } from "./shell-parse.mjs";
 
 const WRITES_COMMITS = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am"]);
+// Every command above has both: they stop or undo an operation in progress and write no commit, so
+// refusing them could leave a checkout stuck mid-merge on trunk. `--skip` and `--continue` resume the
+// sequence and write the remaining commits, so they stay refused.
+const ENDS_OPERATION = new Set(["--abort", "--quit"]);
 const STASH_ACTIONS = new Set(["push", "save", "pop", "apply", "list", "show", "drop", "clear", "branch", "create", "store"]);
 const STASH_NEEDS_REF = new Set(["pop", "apply", "drop", "branch"]);
 const STASH_NEEDS_MESSAGE = new Set(["push", "store"]);
@@ -62,21 +77,6 @@ function git(dir, args) {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
   }).trim();
-}
-
-// Never throws: a path realpath can't resolve (missing, or a drive it refuses) keeps its resolved spelling,
-// because a throw here would fail the whole hook open.
-function realOrResolved(resolved) {
-  try {
-    return realpathSync.native(resolved);
-  } catch {
-    return resolved;
-  }
-}
-
-// Real path, so a checkout listed through a symlink (macOS's /var is /private/var) matches git's toplevel.
-function normalize(p) {
-  return realOrResolved(path.resolve(toNativePath(p))).replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
 }
 
 function isRef(dir, name) {
@@ -300,7 +300,7 @@ function headBranch(dir) {
 function locate(dir, state) {
   try {
     const toplevel = git(dir, ["rev-parse", "--show-toplevel"]);
-    const key = normalize(toplevel);
+    const key = pathKey(toplevel);
     const switched = state.branches.has(key);
     const branch = switched ? state.branches.get(key) : headBranch(dir);
     return { toplevel, key, branch };
@@ -322,6 +322,12 @@ function stashReasons(rest, dir, state) {
   return stashReason(rest, args);
 }
 
+// Git takes --abort and --quit only alone, so anything beside them (`merge -m --abort feat/x`) is a real
+// merge whose message happens to read like the flag.
+function endsOperation(rest) {
+  return rest.length === 1 && ENDS_OPERATION.has(rest[0]);
+}
+
 function checkGit(parsedGit, dir, state) {
   if (parsedGit.sub === "stash") {
     const reason = stashReasons(parsedGit.rest, dir, state);
@@ -336,7 +342,7 @@ function checkGit(parsedGit, dir, state) {
   const onTrunk = branch === trunk;
   const served = isServed(state, key);
 
-  if (WRITES_COMMITS.has(sub) && onTrunk && !isPoc(toplevel, trunk)) {
+  if (WRITES_COMMITS.has(sub) && onTrunk && !(sub !== "commit" && endsOperation(rest)) && !isPoc(toplevel, trunk)) {
     return `You are on ${branch}. Writing commits to trunk locally (${sub}) bypasses the PR gate: git switch -c <type>/<name> first, then open a PR.`;
   }
   if (sub === "push") return pushReason(rest, onTrunk, trunk, upstreamOf(dir, branch), () => isPoc(toplevel, trunk));
@@ -353,18 +359,36 @@ function checkGit(parsedGit, dir, state) {
 // cannot fail the environment rule open with it.
 function isServed(state, key) {
   const listed = state.config.protectedCheckouts;
-  state.served ??= Array.isArray(listed) ? listed.map(normalize) : [];
+  state.served ??= Array.isArray(listed) ? listed.map((p) => pathKey(p)) : [];
   return state.served.includes(key);
 }
 
-export function check(command, cwd) {
+// A tool that does not say which shell runs (Cursor, Antigravity; on Windows usually PowerShell) is read
+// both ways, and refused if either reading refuses.
+export function check(command, cwd, shell) {
+  for (const reading of shell ? [shell] : unknownShellReadings()) {
+    const reason = checkAs(command, cwd, reading);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+// A tool that doesn't name its shell runs PowerShell only on Windows; reading a bash command as
+// PowerShell elsewhere splits quoted text (`-m "say \"hi; git push"`) and refuses what bash runs.
+export function unknownShellReadings(platform = process.platform) {
+  return platform === "win32" ? ["bash", "powershell"] : ["bash"];
+}
+
+function checkAs(command, cwd, shell) {
   const config = readConfig();
-  const environment = environmentReason(command, loadEnvironmentRules(config));
+  const environment = environmentReason(command, loadEnvironmentRules(config), shell);
   if (environment) return environment;
-  if (!/\b(git|gh)\b/.test(command)) return null;
+  const database = databaseReason(command, loadDatabaseRules(config), shell);
+  if (database) return database;
+  if (!/\b(git|gh)\b/.test(foldContinuations(command, shell))) return null;
   const state = { config, served: null, branches: new Map() };
   const dirs = newDirectoryState(cwd);
-  for (const segment of splitSegments(command)) {
+  for (const segment of splitSegments(command, shell)) {
     const toks = tokens(segment);
     if (moveDirectory(dirs, toks)) continue;
     const parsed = parseGit(toks) ?? parseGh(toks);
@@ -391,7 +415,7 @@ function main() {
     modes?.setDeadline(MODE_BUDGET_MS);
     const call = adapter.read(JSON.parse(readFileSync(0, "utf8")));
     if (!call) return 0;
-    reason = check(call.command, call.cwd ?? process.cwd());
+    reason = call.mcp ? mcpDatabaseReason(call.mcp.name, call.mcp.input, readConfig(), call.mcp.hints) : check(call.command, call.cwd ?? process.cwd(), call.shell);
   } catch {
     return 0;
   }

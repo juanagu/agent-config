@@ -16,8 +16,36 @@ const SETUP_LEFTOVERS = [join(".claude", "rules", "context7.md"), join(".claude"
 
 export const ADD_COMMAND = `claude ${ADD_ARGS.join(" ")}`;
 
-export function isRegistered(home) {
-  const file = join(home, ".claude.json");
+// A plugin's tools are mcp__plugin_<plugin>_<server>__<tool>; a rule names the whole server, never a partial glob.
+export const PLUGIN_RULE = "mcp__plugin_context7_context7";
+
+// Only what serves every project counts as installed: a top-level server in the active config
+// file (the one under CLAUDE_CONFIG_DIR when set, else ~/.claude.json) or the enabled Context7
+// plugin. A project-scope (.mcp.json) or local-scope entry serves one project, so it is reported
+// as `scoped` and never stops the offer. "unknown" when the active file exists but cannot be
+// read: adding a second server on a guess is worse than asking.
+export function findServer(home, current, { env = process.env, cwd = process.cwd() } = {}) {
+  if (Object.entries(current.enabledPlugins ?? {}).some(([id, on]) => on && id.startsWith(`${NAME}@`))) return { state: "plugin" };
+  const active = join(env.CLAUDE_CONFIG_DIR || home, ".claude.json");
+  const scoped = [];
+  let state = "absent";
+  let unreadable = null;
+  if (existsSync(active)) {
+    try {
+      const config = readJson(active);
+      if (config.mcpServers?.[NAME]) state = "server";
+      if (Object.values(config.projects ?? {}).some((project) => project?.mcpServers?.[NAME])) scoped.push(`local scope in ${active}`);
+    } catch {
+      unreadable = [active];
+    }
+  }
+  if (hasProjectServer(cwd)) scoped.push(join(cwd, ".mcp.json"));
+  if (unreadable) return { state: "unknown", unreadable, scoped };
+  return { state, scoped };
+}
+
+function hasProjectServer(cwd) {
+  const file = join(cwd, ".mcp.json");
   if (!existsSync(file)) return false;
   try {
     return Boolean(readJson(file).mcpServers?.[NAME]);
@@ -26,7 +54,7 @@ export function isRegistered(home) {
   }
 }
 
-// Writes the real ~/.claude.json whatever --home says. On Windows an npm-installed claude is a
+// Writes the real ~/.claude.json whatever --home says; true when the server was added. On Windows an npm-installed claude is a
 // .cmd that only a shell starts, and Node deprecates an args array with a shell (DEP0190), so
 // it gets the command as one string.
 export function register() {

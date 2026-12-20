@@ -1,19 +1,21 @@
 // Every place a repo names a Node version, as written: Dockerfiles (`FROM node:…`, through the
 // file's `ARG` defaults), CI `node-version` (a scalar, a list, or a matrix it points at), .nvmrc,
 // .node-version and `engines`. node-runtime.mjs judges them.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { isWalkable, readEntries } from "./skip-dirs.mjs";
 
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "coverage"]);
-const MAX_DEPTH = 3;
-const FROM_NODE = /^\s*FROM\s+(?:--\S+\s+)*(?:[\w.:-]+\/)*node:([^\s@]+)/gim;
-const DOCKER_ARG = /^\s*ARG\s+(\w+)=["']?([^\s"']+)/gim;
+const FROM_LINE = /^\s*FROM\s/i;
+const FROM_NODE = /^\s*FROM\s+(?:--\S+\s+)*(?:[\w.:-]+\/)*node:([^\s@]+)/i;
+const DOCKER_ARG = /^\s*ARG\s+(\w+)=["']?([^\s"']+)/i;
 const ARG_REFERENCE = /\$\{(\w+)(?::-([^}]*))?\}|\$(\w+)/g;
 const MATRIX_REFERENCE = /^\$\{\{\s*matrix\.([\w-]+)\s*\}\}$/;
 
-function walk(dir, depth = 0, out = []) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory() && depth < MAX_DEPTH && !SKIP_DIRS.has(entry.name)) walk(join(dir, entry.name), depth + 1, out);
+// Every file under `dir`, at any depth: a Dockerfile can sit anywhere in a monorepo. Nested
+// checkouts (another repo's own `.git`) and the shared skip list are not entered.
+function walk(dir, out = []) {
+  for (const entry of readEntries(dir)) {
+    if (isWalkable(dir, entry)) walk(join(dir, entry.name), out);
     else if (entry.isFile()) out.push(join(dir, entry.name));
   }
   return out;
@@ -87,26 +89,72 @@ function sectionUnder(lines, key) {
   return section;
 }
 
+// The entries of an `include:` or `exclude:` block as key/value maps (`- node: 18` then `os: linux`).
+function matrixEntries(lines) {
+  const entries = [];
+  for (const line of lines) {
+    const item = line.match(/^\s*(-\s+)?([\w-]+):\s*(.*)$/);
+    if (!item) continue;
+    if (item[1]) entries.push({});
+    const entry = entries.at(-1);
+    if (entry) entry[item[2]] ??= unquote(stripComment(item[3]));
+  }
+  return entries;
+}
+
+// What a matrix key can be: its own axis, minus the values an `exclude:` entry naming only that key
+// removes (one that also names another key drops a single combination, not the version), plus the
+// values `include:` entries bring in.
+function matrixValues(matrixLines, key) {
+  const childIndent = indentOf(matrixLines.find(isContent) ?? "");
+  const groups = {};
+  let current = null;
+  for (const line of matrixLines) {
+    const head = isContent(line) && indentOf(line) === childIndent ? line.match(/^\s*([\w-]+):/) : null;
+    if (head) current = groups[head[1]] = [line];
+    else current?.push(line);
+  }
+  const text = (name) => (groups[name] ?? []).join("\n");
+  const removed = matrixEntries(groups.exclude?.slice(1) ?? []).filter((entry) => Object.keys(entry).length === 1 && key in entry).map((entry) => entry[key]);
+  const axis = yamlValues(text(key), key).filter((v) => !removed.includes(v));
+  return [...axis, ...matrixEntries(groups.include?.slice(1) ?? []).filter((entry) => key in entry).map((entry) => entry[key])];
+}
+
 // `node-version` values per job, with `${{ matrix.x }}` replaced by every value that job's own
-// matrix lists for x; a reference it cannot resolve is kept as written.
+// matrix gives x; a reference it cannot resolve is kept as written.
 export function workflowVersions(text) {
   return jobBlocks(text.split(/\r?\n/)).flatMap((job) => {
-    const matrix = sectionUnder(job, "matrix").join("\n");
-    return yamlValues(job.join("\n"), "node-version").flatMap((value) => {
+    const matrix = sectionUnder(job, "matrix");
+    // The matrix axis and its exclude entries are read through matrixValues only, never as pins themselves.
+    const start = matrix.length ? job.findIndex((line) => /^\s*matrix:\s*(#.*)?$/.test(line)) + 1 : 0;
+    const outside = job.filter((_, i) => i < start || i >= start + matrix.length);
+    return yamlValues(outside.join("\n"), "node-version").flatMap((value) => {
       const ref = value.match(MATRIX_REFERENCE);
       if (!ref) return [value];
-      const listed = yamlValues(matrix, ref[1]).filter((v) => !MATRIX_REFERENCE.test(v));
+      const listed = matrixValues(matrix, ref[1]).filter((v) => !MATRIX_REFERENCE.test(v));
       return listed.length ? listed : [value];
     });
   });
 }
 
-// `FROM node:<tag>` tags, with `$NAME` and `${NAME}` (or `${NAME:-default}`) filled from the
-// file's `ARG NAME=default` lines; a reference with no default stays as written.
+// `FROM node:<tag>` tags, with `$NAME` and `${NAME}` (or `${NAME:-default}`) filled in as Docker does:
+// a FROM sees only the ARGs declared before the first FROM, the last declaration winning. A stage's own
+// ARGs never reach a FROM, so they are not read; a reference with no global default stays as written.
 export function dockerVersions(text) {
   const args = {};
-  for (const m of text.matchAll(DOCKER_ARG)) args[m[1]] ??= m[2];
-  return [...text.matchAll(FROM_NODE)].map((m) => m[1].replace(ARG_REFERENCE, (all, braced, fallback, bare) => args[braced ?? bare] ?? fallback ?? all));
+  const versions = [];
+  let inStage = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (FROM_LINE.test(line)) {
+      inStage = true;
+      const tag = line.match(FROM_NODE)?.[1];
+      if (tag) versions.push(tag.replace(ARG_REFERENCE, (all, braced, fallback, bare) => args[braced ?? bare] ?? fallback ?? all));
+    } else if (!inStage) {
+      const arg = line.match(DOCKER_ARG);
+      if (arg) args[arg[1]] = arg[2];
+    }
+  }
+  return versions;
 }
 
 export function findPins(dir) {

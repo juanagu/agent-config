@@ -3,7 +3,7 @@
 # doesn't fail CI on something a local run catches. Copy to .githooks/pre-push;
 # scripts/install-git-hooks.mjs installs a shim, in the repo's shared hooks dir, that runs it.
 # Where the full unit suite is slow, switch `test` to: npx vitest run --changed origin/main
-# To run the checks by hand, call it with no arguments (`sh .githooks/pre-push`): it runs every
+# To run the checks by hand, pass --manual (`sh .githooks/pre-push --manual`): it runs every
 # check on the working tree and never reads stdin, where git would list the pushed refs.
 
 # Sibling clone of the service whose contract this repo vendors; leave empty if none. A relative
@@ -17,17 +17,27 @@ PRODUCER_DIR=""
 CI_IGNORED=''
 CI_RUNS_ANYWAY=''
 
+# Only the explicit flag starts a manual run. git always passes the remote name, so no argument
+# means a hook runner dropped them, and taking that for a manual run would skip the pushed refs.
+manual=0
 remote_name="$1"
+if [ "$remote_name" = "--manual" ]; then
+  manual=1
+  remote_name=''
+elif [ -z "$remote_name" ]; then
+  echo "pre-push: called without git's arguments (remote name and URL), so this is not taken for a push; to run the checks by hand: .githooks/pre-push --manual" >&2
+  exit 1
+fi
 # A push from CI skips, since the pipeline runs these checks; a run by hand always checks.
-[ -n "$CI" ] && [ -n "$remote_name" ] && exit 0
+[ -n "$CI" ] && [ "$manual" = 0 ] && exit 0
 
 nonzero='*[!0]*'
 only_deletes=1
 tag_push=0
 run_all=0
 changed=''
-# git always passes the remote name; without one this is a manual run, and an open stdin would block forever.
-if [ -z "$remote_name" ]; then
+# A manual run never reads stdin: where it is open, reading would block forever.
+if [ "$manual" = 1 ]; then
   exec </dev/null
   top="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ] && cd "$top" || { echo "pre-push: not inside a git work tree" >&2; exit 1; }
   only_deletes=0
