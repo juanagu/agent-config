@@ -28,11 +28,11 @@ Then squash-merge and delete the branch.
 
 ## With merge autonomy
 
-The session-start hook says when the project grants it. Then the agent runs this whole skill and merges without asking:
+The session-start hook says when the project grants it in `.agents/mode.json`; a grant of merge rights in the project's standards (the agent-config repo's, for one) runs this section too. Then the agent runs this whole skill and merges without asking:
 
 - **The two-round stop gives way.** Keep fixing the main-path bugs each medium round finds, with a fresh agent per round, until the loop converges; rare-path findings go to issues as always. Stop and bring the user the list only when a main-path bug survives two fix attempts (the standards' hand-back rule), or when a finding is a design question on a main path. A design question on a rare path goes to an issue for the user and doesn't hold the merge.
 - **Post the review before merging**, as the approval GitHub won't let the agent give a PR its own account opened: `gh pr review <n> --comment --body-file <file>`, naming the passes run and their levels, what they found and what was fixed, the issues filed for the rest, the acceptance criteria met, and the checks re-run.
-- **A PR that touches `.agents/mode.json` is the user's to merge**, whatever else it changes: it can lower the mode or widen the grant this section runs on.
+- **A PR that changes who may merge is the user's to merge**, whatever else it changes: one that touches `.agents/mode.json`, adds, widens or removes a grant of merge rights in the standards, or changes the rules of this gate (this skill, `open-pr`'s push and merge lines, the standards' Merge autonomy paragraph). Otherwise the agent could lower the mode or widen the grant it runs on.
 - **Never bypass protection.** No `gh pr merge --admin`. If the branch rules need an approval or a check the agent can't supply, the merge is the user's: say what is missing.
 - **In enterprise mode, stop at the merge** and ask for the human approval the mode requires.
 - **Report each merge** in the session's report, with the PR, the review comment and the issues filed, so the user can still reverse it.
