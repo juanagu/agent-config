@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as fsSync from "node:fs";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { answer, DEFAULT_MIN_FREE_GB, freeGbAt, minFreeGb, nudgeText, run, validStamp } from "../.agents/hooks/disk-nudge/disk-nudge.mjs";
+import { answer, DEFAULT_MIN_FREE_GB, freeGbAt, lowestDrive, minFreeGb, nudgeText, run, validStamp } from "../.agents/hooks/disk-nudge/disk-nudge.mjs";
 
 const repoDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const HOOK = join(repoDir, ".agents", "hooks", "disk-nudge", "disk-nudge.mjs");
@@ -117,4 +118,42 @@ test("a nudge names the last prune date; without a stamp it does not", () => {
   assert.match(nudgeText(5, date), new RegExp(`last docker prune: ${date}`));
   assert.doesNotMatch(nudgeText(5), /last docker prune/);
   assert.match(answer("claude", 5, 20, date), new RegExp(date));
+});
+
+const movedTo = JSON.stringify({ CustomWslDistroDir: "D:\\DockerData" });
+// Free space by path, so the home drive and the moved image's drive can differ.
+const statByPath = (freeGbByPath) => (path) => ({ bavail: freeGbByPath[path] ?? 500, bsize: GB });
+
+test("the drive holding a moved Docker disk image nudges too, and the text says which drive", () => {
+  const stat = statByPath({ "/home": 300, "D:\\DockerData": 4 });
+  const text = run(["--tool", "claude"], {}, stat, "/home", NOW, () => movedTo);
+  assert.match(text, /drive holding Docker's disk image \(D:\\DockerData\) has only 4\.0 GB free/);
+  assert.equal(run(["--tool", "claude"], {}, statByPath({ "/home": 300, "D:\\DockerData": 60 }), "/home", NOW, () => movedTo), "");
+  assert.match(run(["--tool", "claude"], {}, statByPath({ "/home": 3, "D:\\DockerData": 60 }), "/home", NOW, () => movedTo), /home drive has only 3\.0 GB/);
+});
+
+test("a missing settings file or an unreadable image drive leaves the home drive's check alone", () => {
+  const noFile = () => { throw new Error("ENOENT"); };
+  assert.equal(lowestDrive({}, "/home", statOf(7), noFile).freeGb, 7);
+  const failing = (path) => { if (path !== "/home") throw new Error("gone"); return { bavail: 7, bsize: GB }; };
+  assert.deepEqual(lowestDrive({}, "/home", failing, () => movedTo), { name: "home drive", freeGb: 7 });
+});
+
+test("without the disk-space module the home drive is still measured, so the warning still fires", () => {
+  assert.equal(freeGbAt("/home", statOf(3), null), 3);
+  const { mkdirSync, copyFileSync } = fsSync;
+  const root = mkdtempSync(join(tmpdir(), "no-space-module-"));
+  mkdirSync(join(root, "hooks", "disk-nudge"), { recursive: true });
+  copyFileSync(HOOK, join(root, "hooks", "disk-nudge", "disk-nudge.mjs"));
+  copyFileSync(join(repoDir, ".agents", "hooks", "session-answer.mjs"), join(root, "hooks", "session-answer.mjs"));
+  const result = spawnSync(process.execPath, [join(root, "hooks", "disk-nudge", "disk-nudge.mjs"), "--tool", "claude"], { encoding: "utf8", env: { ...process.env, AGENT_CONFIG_DISK_MIN_GB: "100000000" }, timeout: 10_000 });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /home drive has only/);
+});
+
+test("on macOS the drive holding a moved Docker disk image nudges too", () => {
+  const moved = JSON.stringify({ DataFolder: "/Volumes/Ext/Docker" });
+  const stat = statByPath({ "/Users/me": 300, "/Volumes/Ext/Docker": 3 });
+  assert.match(run(["--tool", "claude"], {}, stat, "/Users/me", NOW, () => moved, "darwin"), /drive holding Docker's disk image \(\/Volumes\/Ext\/Docker\) has only 3\.0 GB/);
+  assert.equal(run(["--tool", "claude"], {}, stat, "/Users/me", NOW, () => { throw new Error("ENOENT"); }, "darwin"), "");
 });

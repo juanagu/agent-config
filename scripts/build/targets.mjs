@@ -56,6 +56,10 @@ export const AGENT_TARGETS = {
   },
 };
 
+// Shell calls, and every MCP tool so that the pattern the guard's config names decides which are read:
+// the matcher is a regular expression over the tool's name.
+export const CLAUDE_GUARD_MATCHER = "Bash|PowerShell|mcp__.*";
+
 // Hook registration per tool, with the command relative to the project root (the installer's
 // global mode rewrites it to an absolute path). Shapes are each tool's documented ones; the links
 // are in docs/compatibility.md.
@@ -64,7 +68,7 @@ export const HOOK_TARGETS = {
     path: ".claude/settings.json",
     content: (command) => ({
       hooks: {
-        PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [{ type: "command", command: `node "$CLAUDE_PROJECT_DIR/${HOOK_SCRIPT}" --tool claude` }] }],
+        PreToolUse: [{ matcher: CLAUDE_GUARD_MATCHER, hooks: [{ type: "command", command: `node "$CLAUDE_PROJECT_DIR/${HOOK_SCRIPT}" --tool claude` }] }],
       },
     }),
   },
@@ -72,7 +76,10 @@ export const HOOK_TARGETS = {
     path: ".cursor/hooks.json",
     content: (command) => ({
       version: 1,
-      hooks: { beforeShellExecution: [{ command: `${command} --tool cursor`, timeout: 15 }] },
+      hooks: {
+        beforeShellExecution: [{ command: `${command} --tool cursor`, timeout: 15 }],
+        beforeMCPExecution: [{ command: `${command} --tool cursor`, timeout: 15 }],
+      },
     }),
   },
   copilot: {

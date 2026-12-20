@@ -59,16 +59,28 @@ export function readLock(dir) {
   }
 }
 
-const installedVersion = (lock, name) => lock?.packages?.[`node_modules/${name}`]?.version ?? null;
+// Every installed copy of a package: the top-level one first, then each nested one.
+export function installedVersions(lock, name) {
+  const top = `node_modules/${name}`;
+  const paths = Object.keys(lock?.packages ?? {}).filter((path) => path === top || path.endsWith(`/${top}`));
+  return paths.sort((a, b) => Number(b === top) - Number(a === top)).map((path) => lock.packages[path].version).filter(Boolean);
+}
+
+// The copies npm's `fixAvailable.name` would move: the top-level one, else every nested one.
+function movedCopies(lock, name) {
+  const all = installedVersions(lock, name);
+  return lock?.packages?.[`node_modules/${name}`] ? all.slice(0, 1) : all;
+}
 
 // What a fix costs. npm's `fixAvailable` is true (a semver-compatible update), false, or the
 // top-level package to move and the version to move it to. A move to an older version than the
-// one installed (npm offering an old major) is no fix at all.
+// top-level copy (npm offering an old major) is no fix at all; nested copies are judged only when
+// there is no top-level one, as other packages' private copies say nothing about that move.
 export function fixKind(fixAvailable, lock) {
   if (fixAvailable === true) return "patch-minor";
   if (!fixAvailable || typeof fixAvailable !== "object") return "none";
-  const current = installedVersion(lock, fixAvailable.name);
-  if (current && compareVersions(fixAvailable.version, current) < 0) return "downgrade";
+  const installed = movedCopies(lock, fixAvailable.name);
+  if (installed.length && installed.every((current) => compareVersions(fixAvailable.version, current) < 0)) return "downgrade";
   if (fixAvailable.isSemVerMajor) return "major";
   return "patch-minor";
 }
@@ -82,7 +94,8 @@ function advisories(vulnerability) {
 export function findingsFrom(report, lock, prodNames) {
   return Object.values(report.vulnerabilities ?? {}).map((v) => ({
     package: v.name,
-    installed: installedVersion(lock, v.name),
+    // Every copy, since reading an advisory's range needs a semver library this helper lacks; step 3 checks each.
+    installed: installedVersions(lock, v.name),
     severity: v.severity,
     scope: prodNames.has(v.name) ? "production" : "dev",
     direct: Boolean(v.isDirect),
@@ -109,7 +122,9 @@ export async function auditNpm(dir, options = {}) {
   if (!lock) return { skipped: "no package-lock.json (npm audit needs one)" };
   const prod = await runNpmAudit(dir, { ...options, omitDev: true });
   if (!prod.report) {
-    return { source: "lockfile", error: `npm audit failed after ${plural(prod.attempts)}: ${prod.error}`, packages: lockfileVersions(lock) };
+    const fallback = { source: "lockfile", error: `npm audit failed after ${plural(prod.attempts)}: ${prod.error}`, packages: lockfileVersions(lock) };
+    // A transient failure that used up its retries says the endpoint is down, not that this project is broken.
+    return prod.retry ? { ...fallback, endpointDown: true } : fallback;
   }
   const prodNames = new Set(Object.keys(prod.report.vulnerabilities ?? {}));
   const all = await runNpmAudit(dir, { ...options, omitDev: false });
