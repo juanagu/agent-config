@@ -15,6 +15,9 @@ function asObject(value) {
   }
 }
 
+// Only PowerShell reads a line differently (backtick continuation, backslash as a path separator).
+const shellOf = (toolName) => (/^powershell$/i.test(toolName ?? "") ? "powershell" : "bash");
+
 function denyJson(payload) {
   process.stdout.write(JSON.stringify(payload));
   return 0;
@@ -23,7 +26,10 @@ function denyJson(payload) {
 export const ADAPTERS = {
   // PreToolUse on Bash|PowerShell. Exit 2 blocks and the stderr text is shown to the model.
   claude: {
-    read: (input) => (CLAUDE_SHELLS.has(input.tool_name) ? { command: input.tool_input?.command ?? "", cwd: input.cwd } : null),
+    read: (input) =>
+      CLAUDE_SHELLS.has(input.tool_name)
+        ? { command: input.tool_input?.command ?? "", cwd: input.cwd, shell: shellOf(input.tool_name) }
+        : null,
     deny: (reason) => {
       process.stderr.write(`${reason}\n`);
       return 2;
@@ -41,7 +47,7 @@ export const ADAPTERS = {
       const name = input.toolName ?? input.tool_name;
       if (!COPILOT_SHELLS.has(name)) return null;
       const args = asObject(input.toolArgs ?? input.tool_input);
-      return { command: args.command ?? "", cwd: input.cwd };
+      return { command: args.command ?? "", cwd: input.cwd, shell: shellOf(name) };
     },
     deny: (reason) => denyJson({ permissionDecision: "deny", permissionDecisionReason: reason }),
   },

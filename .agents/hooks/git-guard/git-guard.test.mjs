@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { worktreeRecipe } from "./git-guard.mjs";
+import { unknownShellReadings, worktreeRecipe } from "./git-guard.mjs";
 
 const HOOK = path.join(import.meta.dirname, "git-guard.mjs");
 const onWindows = process.platform === "win32";
@@ -88,6 +88,54 @@ after(() => rmSync(home, { recursive: true, force: true }));
 
 describe("trunk protection (any repo)", () => {
   it("blocks a commit on trunk", () => blocked("git commit -m x", plainRepo));
+  it("blocks a commit whose line is continued with a backslash", () => {
+    blocked("git commit \\\n -m x", plainRepo);
+    blocked("git add . \\\r\n && git commit -m x", plainRepo);
+    blocked("git \\\n commit -m x", plainRepo);
+    blocked("git push origin \\\n main", plainRepo);
+  });
+  it("removes a backslash-newline entirely, as bash does", () => {
+    blocked("git com\\\nmit -m x", plainRepo);
+    blocked("git push origin ma\\\nin", plainRepo);
+    blocked("g\\\nit commit -m x", plainRepo);
+  });
+  it("does not read an escaped backslash at a line end as a continuation", () => {
+    blocked("echo foo\\\\\ngit commit -m x", plainRepo);
+  });
+  it("keeps a backslash-newline literal in a quoted heredoc and still closes it", () => {
+    blocked("cat > f <<'EOF'\nline \\\nEOF\ngit push origin main", plainRepo);
+    allowed("cat > f <<'EOF'\nline \\\ngit commit -m x\nEOF\necho done", plainRepo);
+  });
+  it("leaves a PowerShell path ending in a backslash alone, and reads a backtick continuation", () => {
+    blocked("Write-Host C:\\repo\\\ngit commit -m x", plainRepo, "PowerShell");
+    blocked("git commit `\n -m x", plainRepo, "PowerShell");
+  });
+  it("does not read an escaped < as a heredoc opener", () => {
+    blocked("echo \\<<EOF\ngit push origin main", plainRepo);
+  });
+  it("reads an unknown shell as PowerShell too only on Windows", () => {
+    assert.deepEqual(unknownShellReadings("win32"), ["bash", "powershell"]);
+    assert.deepEqual(unknownShellReadings("darwin"), ["bash"]);
+    assert.deepEqual(unknownShellReadings("linux"), ["bash"]);
+  });
+  describe("when the tool does not say which shell runs", () => {
+    const viaCursor = (command, cwd) => runRaw({ command, cwd }, "cursor");
+    const viaAntigravity = (command, cwd) => runRaw({ toolCall: { name: "run_command", args: { CommandLine: command, Cwd: cwd } } }, "antigravity");
+    for (const [tool, via] of [["cursor", viaCursor], ["antigravity", viaAntigravity]]) {
+      it(`${tool}: on Windows also reads PowerShell, so a path ending in a backslash hides nothing`, { skip: process.platform !== "win32" }, () => {
+        assert.match(via("Write-Host C:\\repo\\\ngit commit -m x", plainRepo).stdout, /deny/);
+        assert.match(via('Write-Host "C:\\repo\\"; git commit -m x', plainRepo).stdout, /deny/);
+      });
+      it(`${tool}: off Windows reads bash only, so an escaped quote in a message is not split`, { skip: process.platform === "win32" }, () => {
+        onBranch(plainRepo, () => assert.equal(via('git commit -m "say \\"hi; git push origin main"', plainRepo).stdout, ""));
+      });
+      it(`${tool}: still reads a bash continuation and lets plain commands run`, () => {
+        assert.match(via("git commit \\\n -m x", plainRepo).stdout, /deny/);
+        assert.equal(via("git status", plainRepo).stdout, "");
+        assert.equal(via("ls -la", plainRepo).stdout, "");
+      });
+    }
+  });
   it("blocks a commit on trunk inside a compound command", () => blocked("git add . && git commit -m x", plainRepo));
   it("blocks a local merge on trunk", () => blocked("git merge feat/x", plainRepo));
   it("blocks an implicit push while on trunk", () => blocked("git push", plainRepo));

@@ -22,7 +22,7 @@ It follows `cd`, `pushd`/`popd`, `Set-Location`, `git -C`, compound commands, he
 { "protectedCheckouts": ["C:/Users/me/Projects/my-app", "/home/me/projects/api"] }
 ```
 
-in `~/.config/agent-config/git-guard.json`. `GIT_GUARD_CONFIG` overrides the path; `~/.claude/git-guard.json` is read when the new file is absent, for people coming from claude-code-config. The file is per machine and stays out of git.
+in `~/.config/agent-config/git-guard.json`. `GIT_GUARD_CONFIG` overrides the path; `~/.claude/git-guard.json` is read when the new file is absent, for people coming from claude-code-config. The file is per machine and stays out of git. A listed folder matches by its real path, so a symlink or a wrong-case spelling on macOS finds the same checkout; two spellings that differ in case are also read as one on Windows, and on any filesystem the guard finds to ignore case (it checks whether the folder answers to its own name in flipped case, once per process: WSL's `/mnt/c`, an ext4 casefold folder). On a case-sensitive one, `App` and `app` are two checkouts.
 
 ## Protected environments
 
@@ -55,9 +55,19 @@ A hosting or infrastructure CLI can open a shell in a running production service
 
 An MCP connector for the same provider doesn't go through the shell, so this hook never sees its calls, and it holds its own login. A tool's deny rules match tool names, not their arguments, so they can't say "only this environment". Where the connector can act on the whole account, deny every one of its tools, reads included: a read such as listing variables returns secrets. In Claude Code a deny rule on the server does it (`docs/claude-code.md`, Using it); in Cursor, Copilot and Antigravity, turn the connector off in that tool's MCP settings for any session that should not touch the account.
 
+## Accepted limits
+
+The guard reads one command line, not what a program later runs, so these stay open by design:
+
+- **Scripts, aliases, functions, `eval`, a variable holding a CLI's name (`$CLI up`)**: the line that reaches the hook names none of them as the command, and what a script or alias expands to never passes through it. Closing this would mean reading files and shell state, which is a sandbox's job, not a hook's.
+- **Cost**: every shell command spawns the hook and reads `git-guard.json` before the `git|gh` check. Measured on macOS, 50 runs of `ls -la`: process start is 60 to 100 ms with or without the file, and the config read, rule loading and check take about 0.2 ms in process, far under the 5 ms line, so there is no cache. Revisit if the config grows large.
+- **Shell forms not yet covered** will turn up. Each is a test in `environments.test.mjs` (or `git-guard.test.mjs` for the git rules) first, then the fix; a false refusal of a common command (a commit, a PR body, help) comes before a new bypass.
+
+Line continuations are joined inside `splitSegments` (`shell-parse.mjs`), where quotes, escapes and heredoc bodies are known, for both the git rules and the environment rule: in the Bash tool an unescaped backslash-newline is removed outright, as bash does (not inside single quotes or a heredoc body); in the PowerShell tool a backtick-newline reads as a space and a backslash is a path separator, never a continuation. Cursor and Antigravity do not say which shell runs. On Windows, where it is usually PowerShell, their commands are checked both ways, as bash and as PowerShell, and refused if either reading refuses; elsewhere they are read as bash only, since a PowerShell reading would split a bash string at an escaped quote and refuse what bash runs. A `-c` or `-Command` string is read by the shell named before the flag.
+
 ## One core, one adapter per tool
 
-`check(command, cwd)` knows git and shells and nothing about any tool; the protected-environment rule is `environments.mjs` and the config file `config.mjs`. `main()` reads stdin, picks the adapter named by `--tool`, and answers in that tool's dialect:
+`check(command, cwd, shell)` knows git and shells and nothing about any tool; the protected-environment rule is `environments.mjs` and the config file `config.mjs`. `main()` reads stdin, picks the adapter named by `--tool`, and answers in that tool's dialect:
 
 | `--tool` | Reads the command from | Answers a block with |
 | --- | --- | --- |

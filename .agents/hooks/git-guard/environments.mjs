@@ -7,7 +7,7 @@
 // have no end; a word that only mentions the CLI (`grep cli notes`) is the rare false refusal.
 import path from "node:path";
 import { CONFIG_HINT } from "./config.mjs";
-import { splitSegments } from "./shell-parse.mjs";
+import { foldContinuations, splitSegments } from "./shell-parse.mjs";
 
 const HELP_FLAGS = new Set(["--help", "-h", "--version"]);
 const SHELLS = "bash|sh|zsh|dash|ksh|fish|pwsh|powershell";
@@ -156,12 +156,19 @@ function callReason(raws, start, rule) {
 
 // Text the shell runs from inside a quoted word: a shell's -c string whole, and the `$( … )` and backticks of
 // a double-quoted one with its heredoc bodies taken out (a commit message is not a command).
-function executedText(raws, j) {
+function executedText(raws, j, shell) {
   const raw = raws[j];
-  if (j > 0 && isShellStringFlag(raws[j - 1])) return [unquote(raw)];
+  if (j > 0 && isShellStringFlag(raws[j - 1])) return [{ text: unquote(raw), shell: shellBefore(raws, j - 1) ?? shell }];
   if (!raw.startsWith('"')) return [];
   const text = unquote(raw).replace(HEREDOC, "");
-  return [...text.matchAll(/\$\(|`/g)].map((m) => text.slice(m.index + m[0].length));
+  return [...text.matchAll(/\$\(|`/g)].map((m) => ({ text: text.slice(m.index + m[0].length), shell }));
+}
+
+// The shell a `-c` or `-Command` string is read by: the nearest shell word before its flag.
+function shellBefore(raws, flagIndex) {
+  const word = raws.slice(0, flagIndex).reverse().map((w) => commandName(unquote(w))).find((n) => new RegExp(`^(${SHELLS})$`).test(n));
+  if (!word) return null;
+  return /^(pwsh|powershell)$/.test(word) ? "powershell" : "bash";
 }
 
 // A single `&` runs what is before it in the background: `a&b` is two calls, while `&&`, `2>&1` and `&>` are not.
@@ -170,13 +177,13 @@ const splitBackground = (raws) => raws.flatMap((t) => (isQuoted(t) ? [t] : t.spl
 // A quoted word may still be the command (`"/opt/my tools/cli"`, `& 'C:\\Program Files\\cli.exe'`).
 const quotedRule = (rules, raw) => (isQuoted(raw) ? ruleFor(rules, unquote(raw)) : null);
 
-function segmentReason(segment, rules) {
+function segmentReason(segment, rules, shell) {
   const text = segment.replace(HEREDOC, " ");
   const raws = splitBackground(text.match(/"[^"]*"|'[^']*'|\S+/g) ?? []);
   for (let j = 0; j < raws.length; j++) {
-    const inner = isQuoted(raws[j]) ? executedText(raws, j) : [];
-    for (const text of inner) {
-      const reason = commandLineReason(text, rules);
+    const inner = isQuoted(raws[j]) ? executedText(raws, j, shell) : [];
+    for (const nested of inner) {
+      const reason = commandLineReason(nested.text, rules, nested.shell);
       if (reason) return reason;
     }
     const rule = isQuoted(raws[j]) ? quotedRule(rules, raws[j]) : ruleFor(rules, raws[j]);
@@ -186,20 +193,21 @@ function segmentReason(segment, rules) {
   return null;
 }
 
-function commandLineReason(commandLine, rules) {
-  for (const [, , , body] of commandLine.matchAll(SHELL_HEREDOC)) {
-    const reason = commandLineReason(body, rules);
+function commandLineReason(commandLine, rules, shell = "bash") {
+  // Folded first, so `bash \` + newline + `<<EOF` is still a shell receiving a heredoc.
+  for (const [, , , body] of foldContinuations(commandLine, shell).matchAll(SHELL_HEREDOC)) {
+    const reason = commandLineReason(body, rules, shell);
     if (reason) return reason;
   }
-  for (const segment of splitSegments(commandLine)) {
-    const reason = segmentReason(segment, rules);
+  for (const segment of splitSegments(commandLine, shell)) {
+    const reason = segmentReason(segment, rules, shell);
     if (reason) return reason;
   }
   return null;
 }
 
 // The reason to refuse a whole command line, or null.
-export function environmentReason(command, rules) {
-  if (!rules.length || !mentionsDeclared(command, rules)) return null;
-  return commandLineReason(command.replace(/\\\r?\n/g, " "), rules);
+export function environmentReason(command, rules, shell = "bash") {
+  if (!rules.length || !mentionsDeclared(foldContinuations(command, shell), rules)) return null;
+  return commandLineReason(command, rules, shell);
 }

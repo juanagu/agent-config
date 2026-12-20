@@ -9,6 +9,7 @@
 //   - in a repo whose mode is poc (../mode.mjs, AGENTS.md → Modes; only the mode file committed on
 //     trunk counts) the two rules above allow commits and plain pushes on trunk; deleting it (`:main`
 //     included) and rewriting it (a force, `+`, --mirror, --prune) stay blocked, and so does the rest
+//   - a line continuation is joined where the command is split (shell-parse.mjs), as the shell does
 //   - no --no-verify, commit -n, or a -c override that disables hooks or signing
 //   - no branch switch in a checkout listed in ~/.config/agent-config/git-guard.json (it serves a dev
 //     server), `gh pr checkout` and `git stash branch` included, and no stash push (a bare `git stash`
@@ -28,8 +29,10 @@ import { fileURLToPath } from "node:url";
 import { ADAPTERS } from "./adapters.mjs";
 import { CONFIG_HINT, readConfig } from "./config.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
+import { pathKey } from "./path-key.mjs";
 import {
   hasShortFlag,
+  foldContinuations,
   moveDirectory,
   newDirectoryState,
   positionals,
@@ -67,21 +70,6 @@ function git(dir, args) {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
   }).trim();
-}
-
-// Never throws: a path realpath can't resolve (missing, or a drive it refuses) keeps its resolved spelling,
-// because a throw here would fail the whole hook open.
-function realOrResolved(resolved) {
-  try {
-    return realpathSync.native(resolved);
-  } catch {
-    return resolved;
-  }
-}
-
-// Real path, so a checkout listed through a symlink (macOS's /var is /private/var) matches git's toplevel.
-function normalize(p) {
-  return realOrResolved(path.resolve(toNativePath(p))).replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
 }
 
 function isRef(dir, name) {
@@ -305,7 +293,7 @@ function headBranch(dir) {
 function locate(dir, state) {
   try {
     const toplevel = git(dir, ["rev-parse", "--show-toplevel"]);
-    const key = normalize(toplevel);
+    const key = pathKey(toplevel);
     const switched = state.branches.has(key);
     const branch = switched ? state.branches.get(key) : headBranch(dir);
     return { toplevel, key, branch };
@@ -364,18 +352,34 @@ function checkGit(parsedGit, dir, state) {
 // cannot fail the environment rule open with it.
 function isServed(state, key) {
   const listed = state.config.protectedCheckouts;
-  state.served ??= Array.isArray(listed) ? listed.map(normalize) : [];
+  state.served ??= Array.isArray(listed) ? listed.map((p) => pathKey(p)) : [];
   return state.served.includes(key);
 }
 
-export function check(command, cwd) {
+// A tool that does not say which shell runs (Cursor, Antigravity; on Windows usually PowerShell) is read
+// both ways, and refused if either reading refuses.
+export function check(command, cwd, shell) {
+  for (const reading of shell ? [shell] : unknownShellReadings()) {
+    const reason = checkAs(command, cwd, reading);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+// A tool that doesn't name its shell runs PowerShell only on Windows; reading a bash command as
+// PowerShell elsewhere splits quoted text (`-m "say \"hi; git push"`) and refuses what bash runs.
+export function unknownShellReadings(platform = process.platform) {
+  return platform === "win32" ? ["bash", "powershell"] : ["bash"];
+}
+
+function checkAs(command, cwd, shell) {
   const config = readConfig();
-  const environment = environmentReason(command, loadEnvironmentRules(config));
+  const environment = environmentReason(command, loadEnvironmentRules(config), shell);
   if (environment) return environment;
-  if (!/\b(git|gh)\b/.test(command)) return null;
+  if (!/\b(git|gh)\b/.test(foldContinuations(command, shell))) return null;
   const state = { config, served: null, branches: new Map() };
   const dirs = newDirectoryState(cwd);
-  for (const segment of splitSegments(command)) {
+  for (const segment of splitSegments(command, shell)) {
     const toks = tokens(segment);
     if (moveDirectory(dirs, toks)) continue;
     const parsed = parseGit(toks) ?? parseGh(toks);
@@ -402,7 +406,7 @@ function main() {
     modes?.setDeadline(MODE_BUDGET_MS);
     const call = adapter.read(JSON.parse(readFileSync(0, "utf8")));
     if (!call) return 0;
-    reason = check(call.command, call.cwd ?? process.cwd());
+    reason = check(call.command, call.cwd ?? process.cwd(), call.shell);
   } catch {
     return 0;
   }
