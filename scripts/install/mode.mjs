@@ -81,7 +81,9 @@ async function setMode(file, flags, { question, choices, read, fallback, applies
   }
   if (current?.mode === mode) return null;
   mkdirSync(dirname(file), { recursive: true });
-  writeJson(file, { ...otherKeys(file), mode });
+  const kept = otherKeys(file);
+  writeJson(file, { ...kept, mode });
+  if (current?.invalid && kept.autonomy !== undefined) console.log(`${file} kept autonomy ${JSON.stringify(kept.autonomy)}, which the broken mode had switched off: it applies once the file lands on trunk.`);
   console.log(`Set ${label} to ${mode} in ${file}.`);
   return mode;
 }
