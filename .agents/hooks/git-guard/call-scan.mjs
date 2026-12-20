@@ -12,7 +12,9 @@ const isShellStringFlag = (t) => /^-[a-zA-Z]*c$/.test(t) || ["-command", "/c"].i
 // Shell punctuation glued to a word: `(cli`, `$(cli`, `<(cli`, `` `cli ``, `{cli`, `x="$(cli`, `cli)`.
 const LEADING = /^.*(\$\(|`|[<>]\()|^[({&]+/;
 const TRAILING = /[)`};"']+$/;
-export const SHELL_HEREDOC = new RegExp(`\\b(?:${SHELLS})\\b[^\\n]*<<-?\\s*(['"]?)(\\w+)\\1[^\\n]*\\n([\\s\\S]*?)\\n\\s*\\2(?=\\s|$)`, "g");
+// `source` and `.` run the heredoc in the current shell, so they count as one.
+const SHELL_WORDS = `\\b(?:${SHELLS}|source)\\b|(?<=^|[\\s;&|(])\\.(?=\\s)`;
+export const SHELL_HEREDOC = new RegExp(`(?:${SHELL_WORDS})[^\\n]*<<-?\\s*(['"]?)(\\w+)\\1[^\\n]*\\n([\\s\\S]*?)\\n\\s*\\2(?=\\s|$)`, "g");
 
 // A value the shell works out at run time (`$E`, `$(cat env)`, a glob, `produc"tion"`) could be any
 // environment, so it is read as a protected one.

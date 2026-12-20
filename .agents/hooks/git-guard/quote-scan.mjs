@@ -4,7 +4,13 @@
 // end of a string or the text of a substitution asks it. Nothing here knows git.
 
 const HERE_STRING = /^@(['"])[ \t]*\r?\n/;
-const HEREDOC_OPEN = /^<<(-?)[ \t]*(['"]?)\\?([\w.-]+)\2/;
+const HEREDOC_OPEN = /^<<(-?)[ \t]*(['"]?)(\\?)([\w.-]+)\2/;
+const SEPARATOR_BEFORE = /[;&|\n(){]$/;
+const KEYWORD_BEFORE = /(?:^|[\s;&|(){])(?:then|do|else|elif|if|while|until|time|!)$/;
+// Nesting deeper than this is not read: a fixed cap keeps hostile input from overflowing the stack.
+export const MAX_DEPTH = 64;
+export class NestingTooDeep extends Error {}
+let nesting = 0;
 const KEYWORD = /(case|in|esac)(?![\w.-])/y;
 const WORD_START = /[\s;&|({]/;
 const COMMENT_START = /[\s;&|(]/;
@@ -57,7 +63,7 @@ function bodyEnd(text, newline, { delimiter, indented }) {
 }
 
 // The scanner's state while reading shell text up to the `)` that closes a substitution.
-const newState = (text, from, powershell, found) => ({ text, j: from, powershell, found, mark: powershell ? "`" : "\\", heredocs: [], cases: [], depth: 1, closedAt: -1 });
+const newState = (text, from, powershell, found) => ({ text, start: from, j: from, powershell, found, mark: powershell ? "`" : "\\", heredocs: [], cases: [], depth: 1, closedAt: -1 });
 
 const skipEscape = (s) => s.text[s.j] === s.mark && ((s.j += 2), true);
 
@@ -110,17 +116,34 @@ function openHeredoc(s) {
   if (s.powershell || s.text[s.j] !== "<" || s.text[s.j - 1] === "<") return false;
   const found = s.text.slice(s.j).match(HEREDOC_OPEN);
   if (!found) return false;
-  s.heredocs.push({ delimiter: found[3], indented: found[1] === "-" });
+  s.heredocs.push({ delimiter: found[4], indented: found[1] === "-", literal: Boolean(found[2] || found[3]) });
   s.j += found[0].length;
   return true;
+}
+
+// An unquoted delimiter's body is expanded like a double-quoted string, so the `$( … )` and backticks in
+// it run; a quoted delimiter's is literal text.
+function collectExpansions(s, from, to) {
+  s.found.push(...scanDouble(s.text.slice(0, to), from, false, false).subs);
 }
 
 function skipHeredocBodies(s) {
   if (s.text[s.j] !== "\n" || !s.heredocs.length) return false;
   let at = s.j;
-  for (const heredoc of s.heredocs.splice(0)) at = bodyEnd(s.text, at, heredoc);
+  for (const heredoc of s.heredocs.splice(0)) {
+    const end = bodyEnd(s.text, at, heredoc);
+    if (!heredoc.literal) collectExpansions(s, at, end);
+    at = end;
+  }
   s.j = at;
   return true;
+}
+
+// Whether a word starting at `s.j` begins a command: first in the substitution, after a separator or `)`
+// that ends a pattern, or after a keyword such as `then`. `echo case` does not.
+function inCommandPosition(s) {
+  const before = s.text.slice(s.start, s.j).replace(/[ \t]+$/, "");
+  return before === "" || SEPARATOR_BEFORE.test(before) || before.endsWith(")") || KEYWORD_BEFORE.test(before);
 }
 
 // `case x in pat) body ;; esac`: the `)` that ends a pattern closes nothing.
@@ -135,6 +158,7 @@ function trackCase(s) {
   if (s.powershell || !(s.j === 0 || WORD_START.test(s.text[s.j - 1]))) return false;
   KEYWORD.lastIndex = s.j;
   const word = KEYWORD.exec(s.text)?.[1];
+  if (word !== "in" && !inCommandPosition(s)) return false;
   if (word === "case") s.cases.push({ state: "head" });
   else if (word === "in" && top?.state === "head") top.state = "pattern";
   else if (word === "esac" && top && top.state !== "head") s.cases.pop();
@@ -163,11 +187,25 @@ const STEPS = [skipEscape, skipSingle, skipDouble, skipNested, skipBacktick, ski
 // never closes (the caller then reads the rest of the text as the command: fail closed). The ranges of the
 // substitutions nested directly in it, outside any quote, are added to `found`.
 function scanSubstitution(text, from, powershell, found = []) {
-  const s = newState(text, from, powershell, found);
-  while (s.j < text.length && s.closedAt < 0) {
-    if (!STEPS.some((step) => step(s))) s.j++;
+  if (nesting >= MAX_DEPTH) throw new NestingTooDeep();
+  nesting++;
+  try {
+    const s = newState(text, from, powershell, found);
+    while (s.j < text.length && s.closedAt < 0) {
+      if (!STEPS.some((step) => step(s))) s.j++;
+    }
+    return s.closedAt < 0 ? text.length : s.closedAt;
+  } finally {
+    nesting--;
   }
-  return s.closedAt < 0 ? text.length : s.closedAt;
+}
+
+// The body range `[start, end)` of each `$( … )` and backtick pair in a segment outside any quote, those
+// in a double-quoted string excluded (scanDouble reads them): what a bare `echo $(git push)` runs.
+export function scanBare(text, powershell) {
+  const found = [];
+  for (let from = 0; from < text.length; ) from = scanSubstitution(text, from, powershell, found) + 1;
+  return found;
 }
 
 // Reads double-quoted text from `from`: where the closing quote is (-1 when there is none, or with

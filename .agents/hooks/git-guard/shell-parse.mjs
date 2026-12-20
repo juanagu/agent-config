@@ -35,8 +35,8 @@ export function toNativePath(p) {
   return posixDrive ? `${posixDrive[1].toUpperCase()}:${posixDrive[2] ?? "/"}` : expanded;
 }
 
-// A heredoc opener outside quotes (`<<EOF`, `<<-'EOF'`), not a here-string (`<<<`).
-const HEREDOC_START = /(?<!<)<<(-?)\s*['"]?(\w+)['"]?/;
+// A heredoc opener outside quotes (`<<EOF`, `<<-'EOF'`, `<<\EOF`), not a here-string (`<<<`).
+const HEREDOC_START = /(?<!<)<<(-?)\s*['"]?\\?(\w+)['"]?/;
 
 // Where a heredoc body ends: the line holding only its delimiter, tab-indented under `<<-`.
 function heredocEnd(command, from, delimiter, indented) {

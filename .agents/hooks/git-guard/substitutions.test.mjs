@@ -184,3 +184,50 @@ describe("CLOUDFLARE_ENV changes in any syntax", () => {
     assert.equal(changesCloudflareEnv("cat <<EOF\nCLOUDFLARE_ENV=x\nEOF\nwrangler d1 list"), false);
   });
 });
+
+describe("round three: heredocs, depth, case words, bare substitutions", () => {
+  const nested = (open, body) => `git commit -m "$(cat <<${open}\n${body}\nEOF\n)" --allow-empty`;
+  it("reads substitutions in an unquoted heredoc delimiter's body, not a quoted one's", () => {
+    blocked(nested("EOF", "$(git push --force origin main)"));
+    blocked(nested("EOF", "`git push --force origin main`"));
+    blocked(nested("-EOF", "$(git push --force origin main)"));
+    allowed(nested("'EOF'", "$(git push --force origin main)"));
+    allowed(nested('"EOF"', "$(git push --force origin main)"));
+    allowed(nested("\\EOF", "$(git push --force origin main)"));
+    allowed(nested("EOF", "\\$(git push --force origin main) and $(date)"));
+  });
+  it("fails closed on nesting past the cap, for a git or gh line", () => {
+    blocked("$(".repeat(3000) + "git push --force origin main");
+    blocked('echo "' + "$(".repeat(3000) + 'git push --force origin main"');
+    allowed("$(".repeat(3000) + "date");
+  });
+  it("recognises case and esac only in command position", () => {
+    blocked('echo "$(case x in a) echo case;; b) true;; esac; git push --force origin main)"');
+    blocked('echo "$(case x in a) echo esac;; b) true;; esac; git push --force origin main)"');
+    blocked('echo "$(case x in a) case y in b) true;; esac;; esac; git push --force origin main)"');
+    dbRefused('echo "$(case x in a) echo case;; esac; wrangler d1 execute acme-prod --remote)"');
+  });
+  it("reads bare substitutions and backticks, and leaves the common ones alone", () => {
+    blocked("echo $(git push --force origin main)");
+    blocked("x=$(git push --force origin main)");
+    blocked("echo `git push --force origin main`");
+    blocked("echo $(echo $(git push --force origin main))");
+    blocked("echo $(echo \"$(git push --force origin main)\")");
+    blocked("echo $(git push --force origin main)", "powershell");
+    allowed("echo '$(git push --force origin main)'");
+    allowed("cd $(git rev-parse --show-toplevel)");
+    allowed("git log $(git merge-base HEAD origin/main)..HEAD");
+    allowed("BRANCH=$(git branch --show-current)");
+    allowed("git commit -m \"$(cat <<'EOF'\nfix: it's done\nEOF\n)\" --allow-empty");
+    allowed("git status # $(git push --force origin main)");
+  });
+  it("counts a heredoc fed to source or . like a shell, and any $-expansion in a message", () => {
+    assert.equal(changesCloudflareEnv("source /dev/stdin <<'EOF'\nexport CLOUDFLARE_ENV=production\nEOF\nw"), true);
+    assert.equal(changesCloudflareEnv(". /dev/stdin <<EOF\nexport CLOUDFLARE_ENV=production\nEOF\nw"), true);
+    assert.equal(changesCloudflareEnv('git commit -m "${CLOUDFLARE_ENV:=production}"; w'), true);
+    assert.equal(changesCloudflareEnv('git commit -m "$CLOUDFLARE_ENV"; w'), true);
+    assert.equal(changesCloudflareEnv('gh pr create --body "$((CLOUDFLARE_ENV=1))"; w'), true);
+    assert.equal(changesCloudflareEnv('git commit -m "document CLOUDFLARE_ENV"; w'), false);
+    assert.equal(changesCloudflareEnv("gh pr create --body \"$(cat <<'EOF'\n${CLOUDFLARE_ENV:=x} in docs\nEOF\n)\""), false);
+  });
+});

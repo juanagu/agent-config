@@ -26,7 +26,8 @@
 //   - no Cloudflare MCP tool call whose input mentions such a database (database-mcp.mjs; Claude Code and
 //     Cursor, the tools whose hooks see MCP calls)
 // The decision (`check`) is tool-agnostic; adapters.mjs holds each tool's payload and deny shape.
-// Any error in the hook itself fails open.
+// An unparseable payload or an unknown tool lets the command run; an error while reading a command line that
+// names git, gh or a declared CLI refuses it (fail-closed.mjs).
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -35,10 +36,11 @@ import { ADAPTERS } from "./adapters.mjs";
 import { CONFIG_HINT, readConfig } from "./config.mjs";
 import { mcpDatabaseReason } from "./database-mcp.mjs";
 import { databaseReason, loadDatabaseRules } from "./databases.mjs";
+import { unreadableLineReason } from "./fail-closed.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
 import { pathKey } from "./path-key.mjs";
 import { pushPositionals } from "./push-args.mjs";
-import { quotedSubstitutions } from "./substitutions.mjs";
+import { segmentSubstitutions } from "./substitutions.mjs";
 import {
   hasShortFlag,
   foldContinuations,
@@ -373,10 +375,19 @@ function isServed(state, key) {
 // both ways, and refused if either reading refuses.
 export function check(command, cwd, shell) {
   for (const reading of shell ? [shell] : unknownShellReadings()) {
-    const reason = checkAs(command, cwd, reading);
+    const reason = checkOrRefuse(command, cwd, reading);
     if (reason) return reason;
   }
   return null;
+}
+
+// An error while reading a line refuses it when it names git, gh or a declared CLI (fail-closed.mjs).
+function checkOrRefuse(command, cwd, shell) {
+  try {
+    return checkAs(command, cwd, shell);
+  } catch {
+    return unreadableLineReason(command, readConfig());
+  }
 }
 
 // A tool that doesn't name its shell runs PowerShell only on Windows; reading a bash command as
@@ -404,7 +415,7 @@ function checkAs(command, cwd, shell) {
 // is read as a command of its own, in a copy of the directory state, since a subshell's `cd` does not stay.
 function checkSegments(command, dirs, shell, state) {
   for (const segment of splitSegments(command, shell)) {
-    for (const inner of quotedSubstitutions(segment, shell)) {
+    for (const inner of segmentSubstitutions(segment, shell)) {
       const reason = checkSegments(inner, newDirectoryState(dirs.current), shell, state);
       if (reason) return reason;
     }
