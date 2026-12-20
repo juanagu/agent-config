@@ -44,9 +44,10 @@ export function parseModeText(text, allowed = MODES) {
     return { invalid: "not valid JSON" };
   }
   const value = parsed?.mode;
-  const autonomy = parsed?.autonomy;
-  // A file that sets only autonomy leaves the mode to the machine's default, so granting it never
-  // pins a project below an enterprise machine.
+  // Only a project's file grants autonomy; the machine's is read for its mode alone.
+  const autonomy = allowed === MODES ? parsed?.autonomy : undefined;
+  // A project file that sets only autonomy leaves the mode to the machine's default, so granting it
+  // never pins a project below an enterprise machine.
   const modeless = value === undefined && autonomy !== undefined;
   if (!modeless && !allowed.includes(value)) return { invalid: JSON.stringify(value ?? null) };
   const mode = modeless ? {} : { mode: value };

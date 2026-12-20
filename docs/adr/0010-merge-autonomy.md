@@ -13,6 +13,7 @@ Merging was the user's call unless a project's standards granted it, and only th
 - The key can stand alone, `{ "autonomy": "merge" }`, and the mode then comes from the machine's default, as with no file: a `mode` written only to carry the key would pin startup below an enterprise machine. A file whose `mode` is broken, or a value that is not a level, grants nothing, so a broken file never relaxes a rule.
 - This repo grants it in its standards, not in a committed `.agents/mode.json`: a hand install copies `.agents/`, and would carry the grant into every project copied from it.
 - `merge-gate` under the grant doesn't stop after two medium rounds to ask. It keeps fixing main-path bugs until it converges, files the rare-path ones as issues, and hands back only when a main-path bug survives two fix attempts. Before merging, it posts the review on the PR as a comment: GitHub refuses an approval from the PR's own author, and the agent acts as the user.
+- A PR that touches `.agents/mode.json` is always the user's to merge, so the agent can't lower the mode or widen its own grant.
 - In a poc it changes nothing, because work lands on trunk. In enterprise mode the merge still waits for a human's approval.
 - The session-start mode hook names the grant, a value it can't use, and a grant that is not yet on trunk. The git guard doesn't enforce it: the user can still tell the agent to merge in any repo, and a hook can't see that consent.
 - The installer keeps the key when it rewrites a project's mode.

@@ -282,6 +282,14 @@ test("autonomy is a second key, asked by default, and a broken mode grants nothi
   assert.deepEqual(resolveAutonomy({ invalid: GIT_UNREADABLE }), { autonomy: "ask", invalid: null }, "an unreadable trunk grants nothing");
 });
 
+test("the machine's file never grants autonomy, and without a mode it is still broken", (t) => {
+  const home = join(scratch(t), "home");
+  write(machineModeFile(home), JSON.stringify({ autonomy: "merge" }));
+  assert.deepEqual(resolveMode({ projectDir: null, home }), { mode: "startup", file: machineModeFile(home), invalid: "null" });
+  write(machineModeFile(home), JSON.stringify({ mode: "enterprise", autonomy: "merge" }));
+  assert.deepEqual(readModeFile(machineModeFile(home), ["startup", "enterprise"]), { mode: "enterprise" });
+});
+
 test("a file that sets only autonomy leaves the mode to the machine, enterprise included", (t) => {
   const dir = scratch(t);
   const home = join(dir, "home");
