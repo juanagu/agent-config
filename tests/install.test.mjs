@@ -7,7 +7,8 @@ import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { offerCodegraph, offerRtk } from "../scripts/install/global.mjs";
 import { createLinker, removeLink } from "../scripts/install/link.mjs";
-import { samePath } from "../scripts/install/paths.mjs";
+import { sha256 } from "../scripts/install/json.mjs";
+import { samePath, toPosix } from "../scripts/install/paths.mjs";
 import { FIXTURE_FILES, FIXTURE_SKILLS, freshDir, makeFixtureClone } from "./support/fixture-clone.mjs";
 
 const posix = (path) => path.split(sep).join("/");
@@ -617,7 +618,16 @@ test("an old single answer is copied into the rule's own key once, and marked", 
   writeJson(answersFile(home), { context7: false });
   writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
   assert.equal(run().status, 0);
-  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7Rule: false, context7Migrated: true });
+  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
+});
+
+test("an old no to the server stays the server answer, and an old yes is forgotten", (t) => {
+  const { home, run } = stubClaudeAtRealHome(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(answersFile(home), { context7: false });
+  assert.equal(run().status, 0);
+  assert.equal(answers(home).context7, false, "the declined third-party server is not asked again");
+  assert.equal(answers(home).context7Rule, false);
 });
 
 test("an old yes may have meant the rule alone: it migrates to the rule, and the absent server is not added unasked", (t) => {
@@ -1347,6 +1357,35 @@ test("--global --mode writes the machine's default, and an unknown mode fails be
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /Unknown mode relaxed\. Known: poc, startup, enterprise/);
   assert.deepEqual(readdirSync(untouched), []);
+});
+
+test("a copy with no recorded origin is never removed, whoever made it, and keeps its record", (t) => {
+  const dir = freshDir(t);
+  const source = join(freshDir(t), "agents");
+  mkdirSync(source);
+  writeFileSync(join(dir, "old.md"), "old");
+  const copies = { [toPosix(join(dir, "old.md"))]: sha256("old") };
+  const linker = createLinker(dir, copies, {}, {}, {});
+  assert.equal(linker.forgetCopy(join(dir, "old.md"), source), "unattributed");
+  assert.ok(existsSync(join(dir, "old.md")));
+  assert.ok(toPosix(join(dir, "old.md")) in copies, "its record stays");
+  assert.equal(linker.forgetCopy(join(dir, "unrecorded.md"), source), false);
+});
+
+test("two clones sharing the answers file: one run leaves the other's legacy copy and lists it", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const agents = join(home, ".claude", "agents");
+  mkdirSync(agents, { recursive: true });
+  const hash = (text) => createHash("sha256").update(text).digest("hex");
+  writeFileSync(join(agents, "legacy.md"), "as written");
+  mkdirSync(dirname(answersFile(home)), { recursive: true });
+  writeJson(answersFile(home), { copies: { [posix(join(agents, "legacy.md"))]: hash("as written") } });
+  const result = claudeHome(clone, home, "--no-optional");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(agents, "legacy.md"), "utf8"), "as written");
+  assert.match(result.stdout, /Copies with no recorded clone, left in place, in .*agents: legacy\.md/);
+  assert.ok(posix(join(agents, "legacy.md")) in readJson(answersFile(home)).copies, "its record stays");
 });
 
 test("a copy is forgotten only by the clone that made it", (t) => {

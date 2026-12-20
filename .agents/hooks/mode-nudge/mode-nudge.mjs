@@ -9,10 +9,11 @@ import { readFileSync } from "node:fs";
 // Under the 5-second timeout the installer registers, with room for node to start.
 const GIT_BUDGET_MS = 4000;
 
-// Loaded when the hook runs rather than imported, so a missing file silences the hook instead of
-// crashing a session.
-const modes = await import("../mode.mjs").catch(() => null);
-const shared = await import("../session-answer.mjs").catch(() => null);
+// Loaded when the hook runs, so a missing file cannot crash a session; the notice says which one.
+const notices = await import("../sibling-notice.mjs").catch(() => null);
+const modeFile = await notices?.loadSibling("../mode.mjs", import.meta.url);
+const modes = modeFile?.module;
+const brokenInstall = notices ? notices.noticeFor([modeFile]) : "";
 
 const RULES = {
   poc: "follow the poc column of AGENTS.md → Modes where it relaxes a rule (commits and pushes on trunk are allowed, force-pushing or deleting trunk is not). If the project now has real users or real data, tell the user it has outgrown poc",
@@ -62,12 +63,12 @@ export function describe(start, env) {
 
 // The folder comes from the payload, then CLAUDE_PROJECT_DIR, then the process's own.
 export function run(argv = process.argv.slice(2), env = process.env, cwd = process.cwd(), payload = null) {
-  if (!modes || !shared) return "";
+  if (brokenInstall) return notices.answerFor(notices.toolArg(argv), brokenInstall);
   const text = describe(payloadFolder(payload) || env.CLAUDE_PROJECT_DIR || cwd, env);
-  return text ? shared.answerFor(shared.toolArg(argv), text) : "";
+  return text ? notices.answerFor(notices.toolArg(argv), text) : "";
 }
 
-if (shared?.invokedDirectly(import.meta.url)) {
+if (notices?.invokedDirectly(import.meta.url)) {
   try {
     modes?.setDeadline(GIT_BUDGET_MS);
     const out = run(process.argv.slice(2), process.env, process.cwd(), readPayload());
