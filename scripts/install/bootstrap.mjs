@@ -82,11 +82,22 @@ export function homeFromArgs(args) {
 // saved pin, then the one its package.json pins. The saved pin only returns a detached clone to
 // its tag: a clone the user moved onto another branch has outgrown it, so it is dropped, once,
 // and neither refuses nor warns. `ignoreSaved` is a run that named the repo without a ref.
-export function resolvePinnedRef(repoDir, home, { ignoreSaved = false } = {}) {
-  if (process.env.AGENT_CONFIG_REF) return process.env.AGENT_CONFIG_REF;
+export function resolvePinnedRef(repoDir, home, options) {
+  return resolvePin(repoDir, home, options).ref;
+}
+
+// The same, with where the ref came from: "env", "saved" or "package" (ref null when none).
+export function resolvePin(repoDir, home, { ignoreSaved = false } = {}) {
+  if (process.env.AGENT_CONFIG_REF) return { ref: process.env.AGENT_CONFIG_REF, source: "env" };
   const saved = ignoreSaved ? null : savedPinnedRef(answersFile(home), repoDir);
-  if (saved && usableSavedPin(repoDir, home, saved)) return saved;
-  return pinnedRefOf(repoDir);
+  if (saved && usableSavedPin(repoDir, home, saved)) return { ref: saved, source: "saved" };
+  return { ref: pinnedRefOf(repoDir), source: "package" };
+}
+
+// The package.json pin a plain run must hold the clone to: none when the saved pin was used,
+// since that ref was asked for on purpose and package.json's pin may differ from it.
+export function packagePinToEnforce(repoDir, source) {
+  return source === "saved" ? null : pinnedRefOf(repoDir);
 }
 
 function usableSavedPin(repoDir, home, saved) {
