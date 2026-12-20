@@ -267,7 +267,10 @@ test("a clone moved onto a branch drops its saved pin on a plain run, with no re
 
 test("the bootstrapper reads only --home from the installer's flags", () => {
   assert.equal(homeFromArgs(["--global", "--future-flag", "--home", "/h", "--yes"]), "/h");
-  assert.equal(homeFromArgs(["--home=/h2"]), "/h2");
+  assert.equal(homeFromArgs(["--home=/h2"]), null, "the installer rejects --home=, so the bootstrapper does not read it");
+  assert.equal(homeFromArgs(["--home", "/first", "--home", "/last"]), "/last", "the last one wins, as in the installer");
+  assert.equal(homeFromArgs(["--home", "~/h"]), expandHome("~/h"));
+  assert.equal(homeFromArgs(["--home", "--yes"]), null);
   assert.equal(homeFromArgs(["--global", "--future-flag"]), null);
   assert.equal(homeFromArgs(["--home"]), null);
 });

@@ -2,6 +2,7 @@
 import { requireValue } from "./args.mjs";
 import { currentBranch } from "./env.mjs";
 import { readJson } from "./json.mjs";
+import { expandHome } from "./paths.mjs";
 import { answersFile, clearSavedPinnedRef, savedPinnedRef } from "./prompts.mjs";
 
 // `--dir` and `--repo` are the bootstrapper's own; everything else goes to scripts/install.mjs.
@@ -61,14 +62,19 @@ export function pinnedRefOf(repoDir) {
   }
 }
 
-// The value of `--home <value>` or `--home=<value>`, null when absent. The bootstrapper reads
-// nothing else of the installer's flags: the clone's own installer validates them.
+// The value of `--home <value>`, as the installer reads it: `~` expanded, the last one wins, no
+// `--home=` form. Null when absent or valueless, which the installer rejects itself. The
+// bootstrapper reads nothing else of the installer's flags.
 export function homeFromArgs(args) {
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--home") return args[i + 1] ?? null;
-    if (args[i].startsWith("--home=")) return args[i].slice("--home=".length) || null;
+  const rest = args.filter((arg) => arg !== "--");
+  let home = null;
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] !== "--home") continue;
+    const value = rest[i + 1];
+    if (value && !value.startsWith("--")) home = expandHome(value);
+    i++;
   }
-  return null;
+  return home;
 }
 
 // The ref a clone returns to, for the bootstrapper and `install.mjs --update` alike: the one named
