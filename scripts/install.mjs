@@ -8,6 +8,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, parseArgs } from "./install/args.mjs";
+import { scrubGitLocalEnv } from "./install/git-env.mjs";
+import { pinnedRefOf } from "./install/bootstrap.mjs";
 import { gitPull, hasCommand, offDefaultBranchWarning, runNode } from "./install/env.mjs";
 import { checkGitIdentity } from "./install/git-identity.mjs";
 import { installGlobal } from "./install/global.mjs";
@@ -22,6 +24,8 @@ import { globalTargets } from "./install/targets.mjs";
 const self = fileURLToPath(import.meta.url);
 const repoDir = dirname(dirname(self));
 
+scrubGitLocalEnv();
+
 async function main() {
   const flags = parseArgs(process.argv.slice(2));
   if (flags.help) {
@@ -35,7 +39,7 @@ async function main() {
 
 // The pull may change this very code, so the pulled installer runs in a fresh process.
 function updateThenRerun() {
-  gitPull(repoDir);
+  gitPull(repoDir, pinnedRefOf(repoDir));
   return runNode(self, process.argv.slice(2).filter((arg) => arg !== "--update"));
 }
 
@@ -54,7 +58,7 @@ async function installEverywhere(flags) {
   const identityWarning = checkGitIdentity(home);
   prompter.save();
   // Last, whatever the outcome: a warning printed earlier is easily lost above the installer's output.
-  const warnings = [identityWarning, offDefaultBranchWarning(repoDir)].filter(Boolean);
+  const warnings = [identityWarning, offDefaultBranchWarning(repoDir, pinnedRefOf(repoDir))].filter(Boolean);
   if (failed.length) {
     console.error(`Failed to install: ${failed.join(", ")}`);
     for (const warning of warnings) console.warn(warning);

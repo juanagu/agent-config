@@ -1,5 +1,6 @@
 // The pure parts of bin/bootstrap.mjs, kept apart so they can be tested without git.
 import { requireValue } from "./args.mjs";
+import { readJson } from "./json.mjs";
 
 // `--dir` and `--repo` are the bootstrapper's own; everything else goes to scripts/install.mjs.
 export function parseBootstrapArgs(argv, env = {}) {
@@ -40,4 +41,20 @@ export function sameRepo(a, b) {
       .replace(/\.git$/, "")
       .replace(/\/+$/, "");
   return normalise(a) === normalise(b);
+}
+
+// `--repo <url>#<ref>` pins like package.json's `repository` does.
+export function parseRepoArg(repo) {
+  const at = repo.lastIndexOf("#");
+  return at < 0 ? { url: repo, ref: null } : { url: repo.slice(0, at), ref: repo.slice(at + 1) || null };
+}
+
+// The ref an installed clone's own package.json pins, or null: a clone's installer reads it
+// to know which branch to expect and which tag to return to.
+export function pinnedRefOf(repoDir) {
+  try {
+    return cloneTargetFromPackage(readJson(`${repoDir}/package.json`)).ref;
+  } catch {
+    return null;
+  }
 }

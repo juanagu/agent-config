@@ -10,8 +10,9 @@ import { dirname, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { cloneTargetFromPackage, parseBootstrapArgs, sameRepo } from "../scripts/install/bootstrap.mjs";
+import { cloneTargetFromPackage, parseBootstrapArgs, parseRepoArg, sameRepo } from "../scripts/install/bootstrap.mjs";
 import { gitOriginUrl, gitPull, run, runNode } from "../scripts/install/env.mjs";
+import { scrubGitLocalEnv } from "../scripts/install/git-env.mjs";
 import { readJson } from "../scripts/install/json.mjs";
 import { expandHome } from "../scripts/install/paths.mjs";
 
@@ -19,12 +20,14 @@ const DEFAULT_DIR = join(homedir(), "Projects", "agent-config");
 const INSTALLER = join("scripts", "install.mjs");
 const packageJson = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
 
+scrubGitLocalEnv();
+
 try {
   const { dir: dirArg, repo: repoArg, passthrough } = parseBootstrapArgs(process.argv.slice(2), process.env);
-  const target = repoArg ? { url: repoArg, ref: null } : cloneTargetFromPackage(readJson(packageJson));
+  const target = repoArg ? parseRepoArg(repoArg) : cloneTargetFromPackage(readJson(packageJson));
   const dir = resolve(expandHome(dirArg ?? (await chooseDir())));
 
-  if (existsSync(join(dir, ".git"))) update(dir, target.url);
+  if (existsSync(join(dir, ".git"))) update(dir, target);
   else clone(dir, target);
 
   if (!existsSync(join(dir, INSTALLER))) fail(`${dir} has no ${INSTALLER}. Is it a clone of this repo?`);
@@ -35,11 +38,11 @@ try {
 
 // The pull happens here, in the always-fresh npx copy, so an older clone is brought up to
 // date before its installer is run.
-function update(dir, url) {
+function update(dir, { url, ref }) {
   const origin = gitOriginUrl(dir);
   if (origin && !sameRepo(origin, url)) fail(`${dir} is a clone of ${origin}, not ${url}. Pass --dir <path> for a second clone.`);
   console.log(`Updating ${dir}${origin ? ` from ${origin}` : ""}`);
-  gitPull(dir);
+  gitPull(dir, ref);
 }
 
 // A `#ref` in package.json is a branch or tag, honoured on this first clone. An empty

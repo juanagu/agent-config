@@ -101,3 +101,32 @@ test("bootstrap clones into --dir, installs there, updates on the second run, an
   assert.equal(dirty.status, 1);
   assert.match(dirty.stderr, /uncommitted changes/);
 });
+
+test("bootstrap updates a clone pinned to a tag by checking the tag out again, under a hook's GIT_DIR", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("tag", "v1");
+
+  const tmp = freshDir(t, "agent-config-pinned-");
+  const clone = join(tmp, "clone");
+  const elsewhere = join(tmp, "elsewhere");
+  execFileSync("git", ["init", "-q", elsewhere], { env: cleanGitEnv() });
+  const args = ["--repo", `${upstream}#v1`, "--dir", clone, "--", "--global", "--tool", "claude", "--home", join(tmp, "home"), "--skip-skills", "--no-optional"];
+  const bootstrapWith = () => spawnSync(process.execPath, [bootstrap, ...args], { encoding: "utf8", env: cleanGitEnv({ GIT_DIR: join(elsewhere, ".git") }) });
+
+  const first = bootstrapWith();
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(spawnSync("git", ["-C", clone, "symbolic-ref", "-q", "HEAD"], { env: cleanGitEnv() }).status, 1, "a pinned tag leaves HEAD detached");
+
+  writeFileSync(join(upstream, "moved.txt"), "later");
+  git("add", ".");
+  git("commit", "-q", "-m", "later");
+  git("tag", "-f", "v1");
+  const second = bootstrapWith();
+  assert.equal(second.status, 0, second.stderr);
+  assert.ok(existsSync(join(clone, "moved.txt")), "the clone follows the moved tag");
+  assert.doesNotMatch(second.stderr, /git pull --ff-only failed/);
+});

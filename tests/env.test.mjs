@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { withoutGitLocalEnv } from "../scripts/install/git-env.mjs";
 import { cleanGitEnv } from "./support/git-env.mjs";
 
 const envModule = new URL("../scripts/install/env.mjs", import.meta.url).href;
@@ -133,19 +134,63 @@ test("gitPull warns about the branch before a pull that then fails on a branch w
   });
 });
 
-test("gitPull acts on the clone even when a hook's GIT_DIR points elsewhere", () => {
+const gitPullIn = (clone, ref = null) => {
+  const call = "import { gitPull } from " + JSON.stringify(envModule) + ";" +
+    "try { gitPull(" + JSON.stringify(clone) + ", " + JSON.stringify(ref) + "); } catch (error) { console.error(error.message); process.exit(3); }";
+  return spawnSync(process.execPath, ["--input-type=module", "-e", call], { encoding: "utf8", env: cleanGitEnv() });
+};
+
+test("a ref pinned in package.json is the expected branch, in place of origin's default", () => {
   withClone((clone) => {
-    const other = mkdtempSync(join(tmpdir(), "agent-config-other-"));
-    try {
-      gitIn(other, "init", "-q");
-      const call = "import { gitPull } from " + JSON.stringify(envModule) + "; gitPull(" + JSON.stringify(clone) + ");";
-      const env = { ...cleanGitEnv(), GIT_DIR: join(other, ".git") };
-      const result = spawnSync(process.execPath, ["--input-type=module", "-e", call], { encoding: "utf8", env });
-      assert.equal(result.status, 0, result.stderr);
-    } finally {
-      rmSync(other, { recursive: true, force: true });
-    }
+    gitIn(clone, "switch", "-q", "-c", "feat/x");
+    assert.equal(offDefaultBranchWarning(clone, "feat/x"), null);
+    assert.match(offDefaultBranchWarning(clone, "main"), /on branch feat\/x, not main/);
   });
+});
+
+test("a stale local origin/HEAD does not warn once the remote says the clone is on its default", () => {
+  withClone((clone) => {
+    const origin = join(clone, "..", "origin");
+    gitIn(origin, "branch", "-m", "main", "trunk");
+    gitIn(clone, "fetch", "-q", "origin");
+    gitIn(clone, "switch", "-q", "-c", "trunk", "--track", "origin/trunk");
+    assert.equal(offDefaultBranchWarning(clone), null);
+    gitIn(clone, "switch", "-q", "-c", "feat/x");
+    assert.match(offDefaultBranchWarning(clone), /on branch feat\/x, not trunk/);
+  });
+});
+
+test("gitPull stays quiet about the branch when the pull works, and the warning comes only with a failure", () => {
+  withClone((clone) => {
+    gitIn(clone, "switch", "-q", "-c", "feat/x", "--track", "origin/main");
+    const worked = gitPullIn(clone);
+    assert.equal(worked.status, 0, worked.stderr);
+    assert.doesNotMatch(worked.stderr, /Warning/);
+  });
+});
+
+test("gitPull on a detached HEAD checks the pinned ref out again, and without a pin says why it cannot", () => {
+  withClone((clone) => {
+    const origin = join(clone, "..", "origin");
+    gitIn(origin, "tag", "v1");
+    gitIn(clone, "fetch", "-q", "--tags", "origin");
+    gitIn(clone, "checkout", "-q", "v1");
+    writeFileSync(join(origin, "b.txt"), "y");
+    gitIn(origin, "add", "b.txt");
+    gitIn(origin, "commit", "-q", "-m", "moved");
+    gitIn(origin, "tag", "-f", "v1");
+    const pinned = gitPullIn(clone, "v1");
+    assert.equal(pinned.status, 0, pinned.stderr);
+    assert.ok(existsSync(join(clone, "b.txt")), "the moved tag is fetched and checked out");
+    const unpinned = gitPullIn(clone);
+    assert.equal(unpinned.status, 3);
+    assert.match(unpinned.stderr, /detached HEAD and package\.json pins no ref/);
+  });
+});
+
+test("withoutGitLocalEnv drops what git lists as repository-local, and nothing else", () => {
+  const env = withoutGitLocalEnv({ GIT_DIR: "/x", GIT_OBJECT_DIRECTORY: "/y", GIT_CONFIG_GLOBAL: "/g", PATH: "/bin" });
+  assert.deepEqual(env, { GIT_CONFIG_GLOBAL: "/g", PATH: "/bin" });
 });
 
 test("hasCommand accepts a PATH entry wrapped in double quotes", () => {

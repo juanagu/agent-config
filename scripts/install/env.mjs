@@ -45,28 +45,42 @@ export function runNode(script, args) {
 }
 
 // Fast-forwards the clone. Untracked files are fine; a modified tracked file is not,
-// since a pull could not be undone cleanly over it.
-export function gitPull(repoDir) {
+// since a pull could not be undone cleanly over it. A detached HEAD (a clone pinned to a tag)
+// has nothing to fast-forward, so the pinned ref is fetched and checked out again.
+export function gitPull(repoDir, pinnedRef = null) {
   const status = git(repoDir, ["status", "--porcelain", "--untracked-files=no"]);
   if (status.error) throw new Error(`git could not be started: ${status.error.message}`);
   if (status.status !== 0) throw new Error(`${repoDir} is not a git clone, so there is nothing to pull.`);
   if (status.stdout.trim()) throw new Error(`${repoDir} has uncommitted changes. Commit or stash them before updating.`);
-  const branchWarning = offDefaultBranchWarning(repoDir);
+  if (git(repoDir, ["symbolic-ref", "-q", "HEAD"]).status !== 0) return checkoutPinned(repoDir, pinnedRef);
+  // Printed only when the pull fails: a pull that works is followed by the installer's own warning.
+  const branchWarning = offDefaultBranchWarning(repoDir, pinnedRef);
+  if (run("git", ["-C", repoDir, "pull", "--ff-only"]) === 0) return;
   if (branchWarning) console.warn(branchWarning);
-  if (run("git", ["-C", repoDir, "pull", "--ff-only"], gitEnv()) !== 0) throw new Error("git pull --ff-only failed.");
+  throw new Error("git pull --ff-only failed.");
+}
+
+function checkoutPinned(repoDir, pinnedRef) {
+  if (!pinnedRef) throw new Error(`${repoDir} is on a detached HEAD and package.json pins no ref to return to. Switch it to a branch (git -C "${repoDir}" switch <branch>) and update again.`);
+  const steps = [["fetch", "--tags", "--force", "origin"], ["checkout", "-q", pinnedRef]];
+  for (const step of steps) {
+    if (run("git", ["-C", repoDir, ...step]) !== 0) throw new Error(`git ${step[0]} for the pinned ref ${pinnedRef} failed.`);
+  }
 }
 
 // The tools' folders link into the clone's working tree, so they serve whatever branch is checked
-// out, and a pull fast-forwards that branch, not the default one. Checked before the pull, which
-// fails outright on a branch without an upstream. A detached HEAD (a pinned tag) or a clone
-// without origin/HEAD gets no warning.
-export function offDefaultBranchWarning(repoDir) {
+// out, and a pull fast-forwards that branch, not the default one. The expected branch is the ref
+// package.json pins, else origin's default; a local origin/HEAD may be stale, so it is confirmed
+// with the remote only when a warning is about to print. A detached HEAD (a pinned tag) or a
+// clone without origin/HEAD gets no warning.
+export function offDefaultBranchWarning(repoDir, pinnedRef = null) {
   const current = git(repoDir, ["symbolic-ref", "--short", "-q", "HEAD"]);
-  const remoteHead = git(repoDir, ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]);
-  if (current.status !== 0 || remoteHead.status !== 0) return null;
+  if (current.status !== 0) return null;
   const branch = current.stdout.trim();
-  const defaultBranch = remoteHead.stdout.trim().replace(/^origin\//, "");
-  if (!branch || !defaultBranch || branch === defaultBranch) return null;
+  const expected = pinnedRef ?? localDefaultBranch(repoDir);
+  if (!branch || !expected || branch === expected) return null;
+  const defaultBranch = pinnedRef ? expected : (remoteDefaultBranch(repoDir) ?? expected);
+  if (branch === defaultBranch) return null;
   return [
     `Warning: ${repoDir} is on branch ${branch}, not ${defaultBranch}; the installed links serve the checked-out branch.`,
     `Unless the clone is pinned to ${branch} on purpose, move any work on it to a worktree, run`,
@@ -74,20 +88,25 @@ export function offDefaultBranchWarning(repoDir) {
   ].join("\n");
 }
 
+function localDefaultBranch(repoDir) {
+  const head = git(repoDir, ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]);
+  return head.status === 0 ? head.stdout.trim().replace(/^origin\//, "") : null;
+}
+
+const LS_REMOTE_TIMEOUT_MS = 10_000;
+
+// null when the remote cannot be reached: the local answer then stands.
+function remoteDefaultBranch(repoDir) {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  const result = spawnSync("git", ["-C", repoDir, "ls-remote", "--symref", "origin", "HEAD"], { encoding: "utf8", env, timeout: LS_REMOTE_TIMEOUT_MS });
+  return result.status === 0 ? (result.stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD/m)?.[1] ?? null) : null;
+}
+
 export function gitOriginUrl(repoDir) {
   const result = git(repoDir, ["remote", "get-url", "origin"]);
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-// Variables git exports to hooks would point `-C repoDir` at the hook's repository instead.
-const GIT_REPO_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"];
-
-function gitEnv() {
-  const env = { ...process.env };
-  for (const name of GIT_REPO_VARS) delete env[name];
-  return env;
-}
-
 function git(repoDir, args) {
-  return spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8", env: gitEnv() });
+  return spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8" });
 }
