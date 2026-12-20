@@ -4,9 +4,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cloneTargetFromPackage, homeFromArgs, parseBootstrapArgs, resolvePinnedRef, sameRepo } from "../scripts/install/bootstrap.mjs";
+import { cloneTargetFromPackage, homeFromArgs, packagePinToEnforce, parseBootstrapArgs, resolvePinnedRef, sameRepo } from "../scripts/install/bootstrap.mjs";
 import { expandHome } from "../scripts/install/paths.mjs";
-import { clearSavedPinnedRef, savedPinnedRef } from "../scripts/install/prompts.mjs";
+import { answersFile, clearSavedPinnedRef, savedPinnedRef } from "../scripts/install/prompts.mjs";
 import { cleanGitEnv } from "./support/git-env.mjs";
 import { freshDir, makeFixtureClone } from "./support/fixture-clone.mjs";
 
@@ -303,4 +303,28 @@ test("a clone on another branch than its package.json pins is refused, naming wh
   const refused = bootstrapInto(pinned, upstream);
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /is on branch main, but package\.json pins v1.*switch --detach v1/);
+});
+
+test("a saved pin that resolved is not held against package.json's pin; with no saved pin the package.json pin is enforced", (t) => {
+  const tmp = freshDir(t, "agent-config-saved-vs-package-pin-");
+  const clone = join(tmp, "clone");
+  mkdirSync(clone);
+  const git = (...args) => execFileSync("git", ["-C", clone, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { env: cleanGitEnv(), stdio: "ignore" });
+  git("init", "-q", "-b", "dev");
+  writeFileSync(join(clone, "package.json"), JSON.stringify({ repository: "github:owner/agent-config#stable" }));
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+
+  const home = join(tmp, "home");
+  const file = answersFile(home);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ pinnedRefs: { [realpathSync(clone)]: "dev" } }));
+  const savedRef = resolvePinnedRef(clone, home);
+  assert.equal(savedRef, "dev", "the clone sits on its saved pin");
+  assert.equal(packagePinToEnforce(clone, savedRef), null, "so package.json's different pin is not enforced");
+
+  clearSavedPinnedRef(file, clone);
+  const plainRef = resolvePinnedRef(clone, home);
+  assert.equal(plainRef, "stable");
+  assert.equal(packagePinToEnforce(clone, plainRef), "stable", "with no saved pin the package.json pin still applies");
 });

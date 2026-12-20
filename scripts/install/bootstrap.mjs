@@ -89,6 +89,13 @@ export function resolvePinnedRef(repoDir, home, { ignoreSaved = false } = {}) {
   return pinnedRefOf(repoDir);
 }
 
+// The package.json pin a plain run must hold the clone to: none when the saved pin was used,
+// since that ref was asked for on purpose and package.json's pin may differ from it.
+export function packagePinToEnforce(repoDir, resolvedRef) {
+  const packagePin = pinnedRefOf(repoDir);
+  return packagePin && resolvedRef === packagePin ? packagePin : null;
+}
+
 function usableSavedPin(repoDir, home, saved) {
   const branch = currentBranch(repoDir);
   if (!branch || branch === saved) return true;
