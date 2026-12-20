@@ -359,8 +359,17 @@ function isServed(state, key) {
 // A tool that does not say which shell runs (Cursor, Antigravity; on Windows usually PowerShell) is read
 // both ways, and refused if either reading refuses.
 export function check(command, cwd, shell) {
-  if (shell) return checkAs(command, cwd, shell);
-  return checkAs(command, cwd, "bash") ?? checkAs(command, cwd, "powershell");
+  for (const reading of shell ? [shell] : unknownShellReadings()) {
+    const reason = checkAs(command, cwd, reading);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+// A tool that doesn't name its shell runs PowerShell only on Windows; reading a bash command as
+// PowerShell elsewhere splits quoted text (`-m "say \"hi; git push"`) and refuses what bash runs.
+export function unknownShellReadings(platform = process.platform) {
+  return platform === "win32" ? ["bash", "powershell"] : ["bash"];
 }
 
 function checkAs(command, cwd, shell) {

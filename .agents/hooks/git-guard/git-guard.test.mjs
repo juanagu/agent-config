@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { worktreeRecipe } from "./git-guard.mjs";
+import { unknownShellReadings, worktreeRecipe } from "./git-guard.mjs";
 
 const HOOK = path.join(import.meta.dirname, "git-guard.mjs");
 const onWindows = process.platform === "win32";
@@ -113,13 +113,21 @@ describe("trunk protection (any repo)", () => {
   it("does not read an escaped < as a heredoc opener", () => {
     blocked("echo \\<<EOF\ngit push origin main", plainRepo);
   });
+  it("reads an unknown shell as PowerShell too only on Windows", () => {
+    assert.deepEqual(unknownShellReadings("win32"), ["bash", "powershell"]);
+    assert.deepEqual(unknownShellReadings("darwin"), ["bash"]);
+    assert.deepEqual(unknownShellReadings("linux"), ["bash"]);
+  });
   describe("when the tool does not say which shell runs", () => {
     const viaCursor = (command, cwd) => runRaw({ command, cwd }, "cursor");
     const viaAntigravity = (command, cwd) => runRaw({ toolCall: { name: "run_command", args: { CommandLine: command, Cwd: cwd } } }, "antigravity");
     for (const [tool, via] of [["cursor", viaCursor], ["antigravity", viaAntigravity]]) {
-      it(`${tool}: checks both readings, so a PowerShell path ending in a backslash hides nothing`, () => {
+      it(`${tool}: on Windows also reads PowerShell, so a path ending in a backslash hides nothing`, { skip: process.platform !== "win32" }, () => {
         assert.match(via("Write-Host C:\\repo\\\ngit commit -m x", plainRepo).stdout, /deny/);
         assert.match(via('Write-Host "C:\\repo\\"; git commit -m x', plainRepo).stdout, /deny/);
+      });
+      it(`${tool}: off Windows reads bash only, so an escaped quote in a message is not split`, { skip: process.platform === "win32" }, () => {
+        onBranch(plainRepo, () => assert.equal(via('git commit -m "say \\"hi; git push origin main"', plainRepo).stdout, ""));
       });
       it(`${tool}: still reads a bash continuation and lets plain commands run`, () => {
         assert.match(via("git commit \\\n -m x", plainRepo).stdout, /deny/);
