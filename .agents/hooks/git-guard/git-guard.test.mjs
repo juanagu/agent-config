@@ -132,6 +132,31 @@ describe("trunk protection (any repo)", () => {
     blocked("git rebase feat/x", plainRepo);
     blocked("git revert HEAD", plainRepo);
   });
+  it("allows --abort and --quit on trunk: they write no commit", () => {
+    for (const c of ["merge", "rebase", "cherry-pick", "revert", "am"]) {
+      allowed(`git ${c} --abort`, plainRepo);
+      allowed(`git ${c} --quit`, plainRepo);
+    }
+    allowed("git -c color.ui=never merge --abort", plainRepo);
+    allowed(`git -C "${plainRepo}" merge --abort`, home);
+  });
+  it("blocks --continue, --skip and plain forms on trunk", () => {
+    for (const c of ["merge", "rebase", "cherry-pick", "revert", "am"]) blocked(`git ${c} --continue`, plainRepo);
+    for (const c of ["rebase", "cherry-pick", "revert", "am"]) blocked(`git ${c} --skip`, plainRepo);
+    blocked("git am patch.mbox", plainRepo);
+  });
+  it("does not count --abort spelled inside another argument or after --", () => {
+    blocked('git merge -m "x --abort" feat/x', plainRepo);
+    blocked("git merge feat/x -- --abort", plainRepo);
+    blocked("git merge -m --abort feat/x", plainRepo);
+    blocked("git merge --into-name --abort feat/x", plainRepo);
+    blocked("git rebase --abort main", plainRepo);
+    blocked("git commit --abort -m x", plainRepo);
+  });
+  it("still blocks the commit chained after a merge --abort on trunk", () => {
+    blocked("git merge --abort && git commit -m x", plainRepo);
+    blocked("git merge --abort; git commit -m x", plainRepo);
+  });
   it("blocks -c overrides that disable hooks or signing", () =>
     onBranch(plainRepo, () => {
       blocked("git -c core.hooksPath=/dev/null commit -m x", plainRepo);
