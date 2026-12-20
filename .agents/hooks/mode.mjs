@@ -44,15 +44,20 @@ export function parseModeText(text, allowed = MODES) {
     return { invalid: "not valid JSON" };
   }
   const value = parsed?.mode;
-  if (!allowed.includes(value)) return { invalid: JSON.stringify(value ?? null) };
-  if (parsed.autonomy === undefined) return { mode: value };
-  return AUTONOMY_LEVELS.includes(parsed.autonomy) ? { mode: value, autonomy: parsed.autonomy } : { mode: value, autonomyInvalid: JSON.stringify(parsed.autonomy) };
+  const autonomy = parsed?.autonomy;
+  // A file that sets only autonomy leaves the mode to the machine's default, so granting it never
+  // pins a project below an enterprise machine.
+  const modeless = value === undefined && autonomy !== undefined;
+  if (!modeless && !allowed.includes(value)) return { invalid: JSON.stringify(value ?? null) };
+  const mode = modeless ? {} : { mode: value };
+  if (autonomy === undefined) return mode;
+  return AUTONOMY_LEVELS.includes(autonomy) ? { ...mode, autonomy } : { ...mode, autonomyInvalid: JSON.stringify(autonomy) };
 }
 
-// The project's merge autonomy from what its file holds (trunk's copy in a repo): only a file that
-// names a valid mode can grant it, so a broken file never relaxes a rule.
+// The project's merge autonomy from what its file holds (trunk's copy in a repo): a file whose mode
+// is broken grants nothing, so a broken file never relaxes a rule.
 export function resolveAutonomy(project) {
-  if (!project?.mode) return { autonomy: DEFAULT_AUTONOMY, invalid: null };
+  if (!project || project.invalid) return { autonomy: DEFAULT_AUTONOMY, invalid: null };
   if (project.autonomyInvalid) return { autonomy: DEFAULT_AUTONOMY, invalid: project.autonomyInvalid };
   return { autonomy: project.autonomy ?? DEFAULT_AUTONOMY, invalid: null };
 }
@@ -134,7 +139,7 @@ export function resolveMode({ projectDir = null, home, readProject = readModeFil
   const projectFile = projectDir && projectModeFile(projectDir);
   const project = projectFile ? readProject(projectFile) : null;
   if (project?.mode) return { mode: project.mode, file: project.source ?? projectFile, invalid: null };
-  if (project) return { mode: machine?.mode === "enterprise" ? "enterprise" : DEFAULT_MODE, file: project.source ?? projectFile, invalid: project.invalid };
+  if (project?.invalid) return { mode: machine?.mode === "enterprise" ? "enterprise" : DEFAULT_MODE, file: project.source ?? projectFile, invalid: project.invalid };
   if (machine?.mode) return { mode: machine.mode, file: machineFile, invalid: null };
   if (machine) return { mode: DEFAULT_MODE, file: machineFile, invalid: machine.invalid };
   return { mode: DEFAULT_MODE, file: null, invalid: null };

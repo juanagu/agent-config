@@ -78,7 +78,7 @@ export function describe(start, env) {
   const unread = committed?.invalid === modes.GIT_UNREADABLE;
   const autonomy = modes.resolveAutonomy(committed);
   const workingAutonomy = modes.resolveAutonomy(workingFile).autonomy;
-  const pendingAutonomy = workingFile?.mode && !unread && workingAutonomy !== autonomy.autonomy ? workingAutonomy : null;
+  const pendingAutonomy = workingFile && !workingFile.invalid && !unread && workingAutonomy !== autonomy.autonomy ? workingAutonomy : null;
   return joined(
     nudgeText(effective, working && !unread && working !== committed?.mode ? working : null),
     autonomyText(autonomy, effective.mode, committed?.source ?? effective.file, pendingAutonomy),
