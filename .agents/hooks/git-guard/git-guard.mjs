@@ -33,10 +33,10 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ADAPTERS } from "./adapters.mjs";
-import { CONFIG_HINT, readConfig } from "./config.mjs";
+import { CONFIG_HINT, ConfigError, readConfig } from "./config.mjs";
 import { mcpDatabaseReason } from "./database-mcp.mjs";
 import { databaseReason, loadDatabaseRules } from "./databases.mjs";
-import { unreadableLineReason } from "./fail-closed.mjs";
+import { configErrorReason, unreadableLineReason } from "./fail-closed.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
 import { pathKey } from "./path-key.mjs";
 import { pushPositionals } from "./push-args.mjs";
@@ -385,7 +385,8 @@ export function check(command, cwd, shell) {
 function checkOrRefuse(command, cwd, shell) {
   try {
     return checkAs(command, cwd, shell);
-  } catch {
+  } catch (error) {
+    if (error instanceof ConfigError) return configErrorReason(command, error);
     return unreadableLineReason(command, readConfig);
   }
 }

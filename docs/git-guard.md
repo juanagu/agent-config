@@ -23,7 +23,9 @@ It follows `cd`, `pushd`/`popd`, `Set-Location`, `git -C`, compound commands, he
 { "protectedCheckouts": ["C:/Users/me/Projects/my-app", "/home/me/projects/api"] }
 ```
 
-in `~/.config/agent-config/git-guard.json`. `GIT_GUARD_CONFIG` overrides the path; `~/.claude/git-guard.json` is read when the new file is absent, for people coming from claude-code-config. The file is per machine and stays out of git. A listed folder matches by its real path, so a symlink or a wrong-case spelling on macOS finds the same checkout; two spellings that differ in case are also read as one on Windows, and on any filesystem the guard finds to ignore case (it checks whether the folder answers to its own name in flipped case, once per process: WSL's `/mnt/c`, an ext4 casefold folder). On a case-sensitive one, `App` and `app` are two checkouts.
+in `~/.config/agent-config/git-guard.json`. `GIT_GUARD_CONFIG` overrides the path; `~/.claude/git-guard.json` is read when the new file is absent, for people coming from claude-code-config. A file that exists but cannot be read or parsed is refused as its own case: every line that names git, gh or wrangler is blocked with a message naming the file and the parse error (fix or move the file; an agent must not edit it unless asked), and every other command still runs. A missing file means no config.
+
+The file is per machine and stays out of git. A listed folder matches by its real path, so a symlink or a wrong-case spelling on macOS finds the same checkout; two spellings that differ in case are also read as one on Windows, and on any filesystem the guard finds to ignore case (it checks whether the folder answers to its own name in flipped case, once per process: WSL's `/mnt/c`, an ext4 casefold folder). On a case-sensitive one, `App` and `app` are two checkouts.
 
 ## Protected environments
 

@@ -250,18 +250,24 @@ describe("round four: reading nested text, fail-closed fallback, heredoc mention
     allowed("cat <<EOF\n$(date)\nEOF");
     allowed("git commit -F - <<'EOF'\nfix: $(git push --force origin main)\nEOF");
   });
-  it("refuses a git line when the fail-closed fallback itself throws", () => {
+  it("names the config file, not the command, when the config cannot be parsed", () => {
     const file = path.join(home, "broken-config.json");
-    writeFileSync(file, "{ not json");
+    writeFileSync(file, "{ bad json");
     const previous = process.env.GIT_GUARD_CONFIG;
-    process.env.GIT_GUARD_CONFIG = file;
     try {
-      assert.equal(check("git status", repo, "bash"), UNREADABLE_LINE_REASON);
-      assert.equal(check("echo hi", repo, "bash"), null);
+      process.env.GIT_GUARD_CONFIG = file;
+      const reason = check("git status", repo, "bash");
+      assert.ok(reason.includes(file) && /JSON/.test(reason), reason);
+      assert.notEqual(reason, UNREADABLE_LINE_REASON);
+      assert.equal(check("ls", repo, "bash"), null);
+      process.env.GIT_GUARD_CONFIG = path.join(home, "missing-config.json");
+      assert.equal(check("git status", repo, "bash"), null);
     } finally {
       if (previous === undefined) delete process.env.GIT_GUARD_CONFIG;
       else process.env.GIT_GUARD_CONFIG = previous;
     }
+  });
+  it("refuses a git line when the fail-closed fallback itself throws", () => {
     const broken = () => {
       throw new Error("unreadable config");
     };
