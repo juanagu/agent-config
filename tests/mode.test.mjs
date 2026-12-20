@@ -7,8 +7,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_MODE, GIT_UNREADABLE, findProjectDir, machineModeFile, projectModeFile, readCommittedMode, readModeFile, resolveMode, setDeadline } from "../.agents/hooks/mode.mjs";
-import { nudgeText, payloadFolder, run } from "../.agents/hooks/mode-nudge/mode-nudge.mjs";
+import { DEFAULT_AUTONOMY, DEFAULT_MODE, GIT_UNREADABLE, findProjectDir, machineModeFile, projectModeFile, readCommittedMode, readModeFile, resolveAutonomy, resolveMode, setDeadline } from "../.agents/hooks/mode.mjs";
+import { autonomyText, nudgeText, payloadFolder, run } from "../.agents/hooks/mode-nudge/mode-nudge.mjs";
 import { parseChoice } from "../scripts/install/prompts.mjs";
 
 const repoDir = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -260,4 +260,76 @@ test("the nudge names trunk's copy as its source, and reports a project file tru
   write(machineModeFile(home), modeJson("enterprise"));
   write(projectModeFile(other), modeJson("enterprise"));
   assert.match(run([], env, other), /enterprise mode .* The working tree's \.agents\/mode\.json says enterprise, but trunk's copy does not/);
+});
+
+// ---- merge autonomy (docs/adr/0010-merge-autonomy.md) ----
+
+test("autonomy is a second key, asked by default, and a broken mode grants nothing", (t) => {
+  const file = join(scratch(t), "mode.json");
+  assert.equal(DEFAULT_AUTONOMY, "ask");
+  write(file, JSON.stringify({ mode: "startup", autonomy: "merge" }));
+  assert.deepEqual(readModeFile(file), { mode: "startup", autonomy: "merge" });
+  assert.deepEqual(resolveAutonomy(readModeFile(file)), { autonomy: "merge", invalid: null });
+  write(file, JSON.stringify({ mode: "startup", autonomy: "yes" }));
+  assert.deepEqual(readModeFile(file), { mode: "startup", autonomyInvalid: '"yes"' });
+  assert.deepEqual(resolveAutonomy(readModeFile(file)), { autonomy: "ask", invalid: '"yes"' });
+  write(file, JSON.stringify({ mode: "relaxed", autonomy: "merge" }));
+  assert.deepEqual(resolveAutonomy(readModeFile(file)), { autonomy: "ask", invalid: null }, "a broken file grants nothing");
+  write(file, JSON.stringify({ autonomy: "merge" }));
+  assert.deepEqual(readModeFile(file), { autonomy: "merge" });
+  assert.deepEqual(resolveAutonomy(readModeFile(file)), { autonomy: "merge", invalid: null }, "a file may set autonomy alone");
+  assert.deepEqual(resolveAutonomy(null), { autonomy: "ask", invalid: null });
+  assert.deepEqual(resolveAutonomy({ invalid: GIT_UNREADABLE }), { autonomy: "ask", invalid: null }, "an unreadable trunk grants nothing");
+});
+
+test("the machine's file never grants autonomy, and without a mode it is still broken", (t) => {
+  const home = join(scratch(t), "home");
+  write(machineModeFile(home), JSON.stringify({ autonomy: "merge" }));
+  assert.deepEqual(resolveMode({ projectDir: null, home }), { mode: "startup", file: machineModeFile(home), invalid: "null" });
+  write(machineModeFile(home), JSON.stringify({ mode: "enterprise", autonomy: "merge" }));
+  assert.deepEqual(readModeFile(machineModeFile(home), ["startup", "enterprise"]), { mode: "enterprise" });
+});
+
+test("a file that sets only autonomy leaves the mode to the machine, enterprise included", (t) => {
+  const dir = scratch(t);
+  const home = join(dir, "home");
+  const project = join(dir, "project");
+  write(projectModeFile(project), JSON.stringify({ autonomy: "merge" }));
+  assert.deepEqual(resolveMode({ projectDir: project, home }), { mode: "startup", file: null, invalid: null });
+  write(machineModeFile(home), modeJson("enterprise"));
+  assert.deepEqual(resolveMode({ projectDir: project, home }), { mode: "enterprise", file: machineModeFile(home), invalid: null });
+  assert.match(run(["--tool", "claude"], { AGENT_CONFIG_MODE_HOME: home, CLAUDE_PROJECT_DIR: "" }, project), /enterprise mode.*grants the agent merge autonomy.*still waits for a human's approval/);
+});
+
+test("the nudge names a grant, enterprise's human approval, a bad level and a grant not yet on trunk; nothing in a poc", () => {
+  const merge = { autonomy: "merge", invalid: null };
+  const granted = autonomyText(merge, "startup", "origin/main:.agents/mode.json");
+  assert.match(granted, /grants the agent merge autonomy \(from origin\/main:\.agents\/mode\.json\): push, open, review and merge its own PRs without asking/);
+  assert.match(granted, /merge-gate/);
+  assert.match(granted, /the user's call/);
+  assert.doesNotMatch(granted, /human's approval/);
+  assert.match(autonomyText(merge, "enterprise", "f"), /still waits for a human's approval/);
+  assert.equal(autonomyText(merge, "poc", "f"), "");
+  assert.equal(autonomyText({ autonomy: "ask", invalid: null }, "startup", "f"), "");
+  assert.match(autonomyText({ autonomy: "ask", invalid: '"yes"' }, "startup", "f"), /sets autonomy to "yes", which is not a level it can set \(ask or merge\), so merging stays the user's call: tell the user/);
+  assert.match(autonomyText({ autonomy: "ask", invalid: null }, "startup", "f", "merge"), /sets autonomy to merge, but trunk's copy does not: it applies once that change lands on trunk/);
+});
+
+test("the hook reads the grant from trunk's copy only", (t) => {
+  const dir = scratch(t);
+  const home = join(dir, "home");
+  const project = join(dir, "project");
+  const git = gitRepo(project);
+  const env = { AGENT_CONFIG_MODE_HOME: home, CLAUDE_PROJECT_DIR: "" };
+  write(projectModeFile(project), JSON.stringify({ autonomy: "merge" }));
+  const pending = run(["--tool", "claude"], env, project);
+  assert.match(pending, /sets autonomy to merge, but trunk's copy does not/);
+  assert.doesNotMatch(pending, /grants the agent/);
+  git("add", ".agents/mode.json");
+  git("commit", "-q", "-m", "grant");
+  const granted = run(["--tool", "claude"], env, project);
+  assert.match(granted, /^This project grants the agent merge autonomy \(from main:\.agents\/mode\.json\)/);
+  assert.doesNotMatch(granted, /runs in/, "startup itself stays unnamed");
+  write(projectModeFile(project), modeJson("startup"));
+  assert.match(run(["--tool", "claude"], env, project), /grants the agent merge autonomy.*sets autonomy to ask, but trunk's copy does not/);
 });

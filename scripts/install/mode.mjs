@@ -17,7 +17,7 @@ import {
   readModeFile,
   trunkOf,
 } from "../../.agents/hooks/mode.mjs";
-import { writeJson } from "./json.mjs";
+import { readJson, writeJson } from "./json.mjs";
 import { askChoice, canPrompt } from "./prompts.mjs";
 
 const PROJECT_SUMMARY = "poc: a throwaway with no real users or data, commits on trunk allowed; startup: real users, the standards as written; enterprise: regulated or multi-team, stricter";
@@ -73,21 +73,35 @@ async function setMode(file, flags, { question, choices, read, fallback, applies
   const current = read(file);
   if (current?.invalid) console.log(`${file} holds ${current.invalid}, not a mode it can set, so ${applies} applies until it is fixed.`);
   const mode = flags.mode ?? (await ask(current, flags, question, choices, fallback));
+  // Enter on a file that sets only autonomy keeps the mode with the machine rather than pinning it.
+  if (!flags.mode && current && !current.invalid && current.mode === undefined && mode === fallback) return null;
   if (!mode) {
     if (!current) console.log(`No file sets ${label}, so ${applies} applies; --mode <${choices.join("|")}> sets it.`);
     return null;
   }
   if (current?.mode === mode) return null;
   mkdirSync(dirname(file), { recursive: true });
-  writeJson(file, { mode });
+  const kept = otherKeys(file);
+  writeJson(file, { ...kept, mode });
+  if (current?.invalid && kept.autonomy !== undefined) console.log(`${file} kept autonomy ${JSON.stringify(kept.autonomy)}, which the broken mode had switched off: it applies once the file lands on trunk.`);
   console.log(`Set ${label} to ${mode} in ${file}.`);
   return mode;
 }
 
-// A file that names a mode is kept unless --ask, whose Enter keeps it too; a missing or broken
-// one is asked about.
+// The file's other keys (merge autonomy), kept when the mode changes; none when it doesn't parse.
+function otherKeys(file) {
+  try {
+    const value = readJson(file);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+// A file that names a mode, or sets only autonomy (which leaves the mode to the machine), is kept
+// unless --ask, whose Enter keeps it too; a missing or broken one is asked about.
 function ask(current, flags, question, choices, fallback) {
   if (flags.yes || flags.noOptional || !canPrompt()) return null;
-  if (current?.mode && !flags.ask) return null;
+  if (current && !current.invalid && !flags.ask) return null;
   return askChoice(question, choices, current?.mode ?? fallback);
 }

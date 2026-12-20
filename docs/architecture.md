@@ -52,6 +52,7 @@ agent-config/
 | Hook code | `.agents/hooks/git-guard/` | same | same | same |
 | Dependency-audit, disk-space and mode nudges (user level) | `~/.claude/settings.json` → `hooks.SessionStart` | `~/.cursor/hooks.json` → `sessionStart` | `~/.copilot/hooks/audit-nudge.json`, `disk-nudge.json` and `mode-nudge.json` → `sessionStart` | `~/.gemini/config/hooks.json` → `SessionStart` |
 | Mode | `.agents/mode.json` in the project, else `~/.config/agent-config/mode.json` | same | same | same |
+| Merge autonomy | `"autonomy"` in the project's `.agents/mode.json` only, with or without a `mode` (ADR 0010) | same | same | same |
 
 Cursor and Copilot also read `.claude/agents/` and `.claude/skills/`; the per-tool folders exist so that each tool gets frontmatter in its own dialect (Cursor's `readonly`, Copilot's `tools` list) and so a name conflict resolves predictably: a tool's own folder wins.
 
