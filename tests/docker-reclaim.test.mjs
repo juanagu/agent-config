@@ -16,7 +16,7 @@ const DF = [
 ].map((row) => JSON.stringify(row)).join("\n");
 
 // A fake host: docker answers from `replies` by its first words, and every call is recorded.
-function fakeDeps({ platform = "win32", engine = "up", existing = [], free = [5 * GB, 9 * GB], df = "ok", fileSize = 300 * GB, wsl = "ok", stampFails = false, pruneFails = [], lastPrune = null, settings = null, reclaimed = "1GB", pruneError = null, home = "/home/me" } = {}) {
+function fakeDeps({ platform = "win32", engine = "up", existing = [], free = [5 * GB, 9 * GB], df = "ok", fileSize = 300 * GB, wsl = "ok", stampFails = false, pruneFails = [], lastPrune = null, settings = null, reclaimed = "1GB", pruneError = null, pruneTimesOut = [], home = "/home/me" } = {}) {
   const calls = [];
   const timeouts = [];
   const wslCalls = [];
@@ -58,6 +58,7 @@ function fakeDeps({ platform = "win32", engine = "up", existing = [], free = [5 
       }
       if (args[0] === "system") return df === "ok" ? { ok: true, stdout: DF, stderr: "" } : { ok: false, timedOut: true, stdout: "", stderr: "" };
       if (pruneFails === "all" || pruneFails.includes(args.join(" "))) return { ok: false, stdout: "", stderr: "boom" };
+      if (pruneTimesOut.includes(args.join(" "))) return { ok: false, timedOut: true, stdout: "", stderr: "" };
       if (pruneError) return { ok: false, timedOut: false, stdout: "", stderr: "", errorMessage: pruneError };
       return { ok: true, stdout: `Total reclaimed space: ${reclaimed}\n`, stderr: "" };
     },
@@ -229,6 +230,14 @@ test("vhdxCandidates falls back to the injected home, not the real one", () => {
   assert.ok(disk.startsWith(join("injected", "home", "AppData")));
 });
 
+test("a prune with a step that timed out is not recorded, so the cooldown does not block the retry", () => {
+  const deps = fakeDeps({ pruneTimesOut: [pruneSteps()[2].join(" ")] });
+  const result = prune(deps);
+  assert.equal(result.ok, true);
+  assert.equal(deps.stamps.length, 0);
+  assert.match(result.text, /timed out, so this run was not recorded/);
+});
+
 test("prune stamps when at least one step succeeded, and neither stamps nor reports ok when all failed", () => {
   const partial = fakeDeps({ pruneFails: [pruneSteps()[0].join(" ")] });
   assert.equal(prune(partial).ok, true);
@@ -280,6 +289,21 @@ test("a disk image moved with Docker Desktop's setting is found first, and the d
   const hyperV = fakeDeps({ settings: JSON.stringify({ dataFolder: MOVED }) });
   assert.equal(vhdxCandidates(hyperV.env, hyperV.home, hyperV.readText).length, 3);
   assert.ok(compact(fakeDeps({ settings: movedSettings })).text.includes(join(MOVED, "disk", "docker_data.vhdx")));
+});
+
+test("report says a moved image's drive is unreadable and carries on, on Windows too", () => {
+  const moved = join(MOVED, "disk", "docker_data.vhdx");
+  const deps = fakeDeps({ settings: movedSettings, existing: [moved], home: "C:\\Users\\me" });
+  const readable = deps.statfs;
+  let reads = 0;
+  deps.statfs = (path) => {
+    if (reads++ > 0) throw new Error("EPERM");
+    return readable(path);
+  };
+  const result = report(deps);
+  assert.match(result.text, /Free space on D:\\ \(holds the disk image\): unknown, the folder cannot be read\./);
+  assert.match(result.text, /Last docker prune/);
+  assert.match(result.text, /docker system df:/);
 });
 
 test("report names the free space of the drive that holds a moved disk image", () => {
