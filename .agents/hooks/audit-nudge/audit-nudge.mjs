@@ -10,10 +10,12 @@ import { readFileSync } from "node:fs";
 
 export const DUE_AFTER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Loaded when the hook runs rather than imported, so a missing skill folder cannot crash a session.
-const STAMP_MODULE = "../../skills/dependency-audit/stamp.mjs";
-// Same reason: without the shared file the hook has nothing to say, and says it silently.
-const shared = await import("../session-answer.mjs").catch(() => null);
+// Loaded when the hook runs, so a missing file cannot crash a session; the notice says which one.
+const notices = await import("../sibling-notice.mjs").catch(() => null);
+const stamps = await notices?.loadSibling("../../skills/dependency-audit/stamp.mjs", import.meta.url);
+const answers = await notices?.loadSibling("../session-answer.mjs", import.meta.url);
+const shared = answers?.module;
+const brokenInstall = notices ? notices.noticeFor([stamps, answers]) : "";
 
 export const NUDGE = "The weekly dependency audit is due: tell the user, and run the dependency-audit skill unless they say not now (it records the run when it finishes).";
 
@@ -42,13 +44,13 @@ function readStamp(path) {
 }
 
 export async function run(argv = process.argv.slice(2), env = process.env, now = Date.now()) {
-  const { stampPath } = await import(STAMP_MODULE);
-  const stamp = readStamp(stampPath(env));
+  if (brokenInstall) return brokenInstall;
+  const stamp = readStamp(stamps.module.stampPath(env));
   if (!stamp) return "";
-  return answer(shared?.toolArg(argv), isDue(stamp.text, now));
+  return answer(shared.toolArg(argv), isDue(stamp.text, now));
 }
 
-if (shared?.invokedDirectly(import.meta.url)) {
+if (notices?.invokedDirectly(import.meta.url)) {
   try {
     const out = await run();
     if (out) process.stdout.write(`${out}\n`);

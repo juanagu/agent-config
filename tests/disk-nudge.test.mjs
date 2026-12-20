@@ -5,8 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as fsSync from "node:fs";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { answer, DEFAULT_MIN_FREE_GB, freeGbAt, lowestDrive, minFreeGb, nudgeText, run, validStamp } from "../.agents/hooks/disk-nudge/disk-nudge.mjs";
 
@@ -101,13 +100,42 @@ test("as a script: a huge threshold prints the nudge, a tiny one prints nothing,
   assert.equal(fine.stdout, "");
 });
 
-test("without its sibling files a copy of either hook exits 0 and prints nothing", async () => {
-  const { copyFileSync } = await import("node:fs");
-  for (const name of ["disk-nudge", "audit-nudge"]) {
-    const dir = mkdtempSync(join(tmpdir(), "lone-hook-"));
-    const copy = join(dir, `${name}.mjs`);
-    copyFileSync(join(repoDir, ".agents", "hooks", name, `${name}.mjs`), copy);
-    const result = spawnSync(process.execPath, [copy, "--tool", "claude"], { encoding: "utf8", env: { ...process.env, AGENT_CONFIG_DISK_MIN_GB: "100000000" }, timeout: 10_000 });
+// A hook copied with only the notice helper: every other sibling is missing, as in a half-copied install.
+function runLoneCopy(name, tool = "claude", keep = ["sibling-notice.mjs"]) {
+  const root = mkdtempSync(join(tmpdir(), "lone-hook-"));
+  mkdirSync(join(root, "hooks", name), { recursive: true });
+  copyFileSync(join(repoDir, ".agents", "hooks", name, `${name}.mjs`), join(root, "hooks", name, `${name}.mjs`));
+  for (const file of keep) copyFileSync(join(repoDir, ".agents", "hooks", file), join(root, "hooks", file));
+  return spawnSync(process.execPath, [join(root, "hooks", name, `${name}.mjs`), "--tool", tool], { encoding: "utf8", env: { ...process.env, AGENT_CONFIG_DISK_MIN_GB: "100000000" }, timeout: 10_000 });
+}
+
+test("each nudge, missing its sibling files, exits 0 and prints one plain notice naming them and the installer", () => {
+  const expected = {
+    "disk-nudge": /could not load session-answer\.mjs: re-run the installer \(node scripts\/install\.mjs --update/,
+    "audit-nudge": /could not load stamp\.mjs, session-answer\.mjs: re-run the installer/,
+    "mode-nudge": /could not load mode\.mjs, session-answer\.mjs: re-run the installer/,
+  };
+  for (const [name, pattern] of Object.entries(expected)) {
+    for (const tool of ["claude", "cursor"]) {
+      const result = runLoneCopy(name, tool);
+      assert.equal(result.status, 0, name);
+      assert.match(result.stdout, pattern, name);
+      assert.equal(result.stdout.trim().split("\n").length, 1, `${name}: one line`);
+      assert.doesNotMatch(result.stdout, /^\{/, `${name}: plain text, not a tool's JSON`);
+    }
+  }
+});
+
+test("with the answer file present, a missing stamp or disk-space file stays silent about itself", () => {
+  const result = runLoneCopy("disk-nudge", "claude", ["sibling-notice.mjs", "session-answer.mjs"]);
+  assert.equal(result.status, 0);
+  assert.doesNotMatch(result.stdout, /could not load/);
+  assert.match(result.stdout, /home drive has only/);
+});
+
+test("a copy of a hook without the notice helper exits 0 and prints nothing", () => {
+  for (const name of ["disk-nudge", "audit-nudge", "mode-nudge"]) {
+    const result = runLoneCopy(name, "claude", []);
     assert.equal(result.status, 0, name);
     assert.equal(result.stdout, "", name);
   }
@@ -141,11 +169,11 @@ test("a missing settings file or an unreadable image drive leaves the home drive
 
 test("without the disk-space module the home drive is still measured, so the warning still fires", () => {
   assert.equal(freeGbAt("/home", statOf(3), null), 3);
-  const { mkdirSync, copyFileSync } = fsSync;
   const root = mkdtempSync(join(tmpdir(), "no-space-module-"));
   mkdirSync(join(root, "hooks", "disk-nudge"), { recursive: true });
   copyFileSync(HOOK, join(root, "hooks", "disk-nudge", "disk-nudge.mjs"));
   copyFileSync(join(repoDir, ".agents", "hooks", "session-answer.mjs"), join(root, "hooks", "session-answer.mjs"));
+  copyFileSync(join(repoDir, ".agents", "hooks", "sibling-notice.mjs"), join(root, "hooks", "sibling-notice.mjs"));
   const result = spawnSync(process.execPath, [join(root, "hooks", "disk-nudge", "disk-nudge.mjs"), "--tool", "claude"], { encoding: "utf8", env: { ...process.env, AGENT_CONFIG_DISK_MIN_GB: "100000000" }, timeout: 10_000 });
   assert.equal(result.status, 0);
   assert.match(result.stdout, /home drive has only/);
