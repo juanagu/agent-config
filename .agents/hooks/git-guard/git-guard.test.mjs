@@ -94,6 +94,22 @@ describe("trunk protection (any repo)", () => {
     blocked("git \\\n commit -m x", plainRepo);
     blocked("git push origin \\\n main", plainRepo);
   });
+  it("removes a backslash-newline entirely, as bash does", () => {
+    blocked("git com\\\nmit -m x", plainRepo);
+    blocked("git push origin ma\\\nin", plainRepo);
+    blocked("g\\\nit commit -m x", plainRepo);
+  });
+  it("does not read an escaped backslash at a line end as a continuation", () => {
+    blocked("echo foo\\\\\ngit commit -m x", plainRepo);
+  });
+  it("keeps a backslash-newline literal in a quoted heredoc and still closes it", () => {
+    blocked("cat > f <<'EOF'\nline \\\nEOF\ngit push origin main", plainRepo);
+    allowed("cat > f <<'EOF'\nline \\\ngit commit -m x\nEOF\necho done", plainRepo);
+  });
+  it("leaves a PowerShell path ending in a backslash alone, and reads a backtick continuation", () => {
+    blocked("Write-Host C:\\repo\\\ngit commit -m x", plainRepo, "PowerShell");
+    blocked("git commit `\n -m x", plainRepo, "PowerShell");
+  });
   it("blocks a commit on trunk inside a compound command", () => blocked("git add . && git commit -m x", plainRepo));
   it("blocks a local merge on trunk", () => blocked("git merge feat/x", plainRepo));
   it("blocks an implicit push while on trunk", () => blocked("git push", plainRepo));

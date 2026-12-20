@@ -9,7 +9,7 @@
 //   - in a repo whose mode is poc (../mode.mjs, AGENTS.md → Modes; only the mode file committed on
 //     trunk counts) the two rules above allow commits and plain pushes on trunk; deleting it (`:main`
 //     included) and rewriting it (a force, `+`, --mirror, --prune) stay blocked, and so does the rest
-//   - the git rules read a command with its backslash line continuations joined (shell-parse.mjs)
+//   - a line continuation is joined where the command is split (shell-parse.mjs), as the shell does
 //   - no --no-verify, commit -n, or a -c override that disables hooks or signing
 //   - no branch switch in a checkout listed in ~/.config/agent-config/git-guard.json (it serves a dev
 //     server), `gh pr checkout` and `git stash branch` included, and no stash push (a bare `git stash`
@@ -32,7 +32,7 @@ import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
 import { pathKey } from "./path-key.mjs";
 import {
   hasShortFlag,
-  joinContinuations,
+  foldContinuations,
   moveDirectory,
   newDirectoryState,
   positionals,
@@ -356,14 +356,14 @@ function isServed(state, key) {
   return state.served.includes(key);
 }
 
-export function check(command, cwd) {
+export function check(command, cwd, shell = "bash") {
   const config = readConfig();
-  const environment = environmentReason(command, loadEnvironmentRules(config));
+  const environment = environmentReason(command, loadEnvironmentRules(config), shell);
   if (environment) return environment;
-  if (!/\b(git|gh)\b/.test(command)) return null;
+  if (!/\b(git|gh)\b/.test(foldContinuations(command, shell))) return null;
   const state = { config, served: null, branches: new Map() };
   const dirs = newDirectoryState(cwd);
-  for (const segment of splitSegments(joinContinuations(command))) {
+  for (const segment of splitSegments(command, shell)) {
     const toks = tokens(segment);
     if (moveDirectory(dirs, toks)) continue;
     const parsed = parseGit(toks) ?? parseGh(toks);
@@ -390,7 +390,7 @@ function main() {
     modes?.setDeadline(MODE_BUDGET_MS);
     const call = adapter.read(JSON.parse(readFileSync(0, "utf8")));
     if (!call) return 0;
-    reason = check(call.command, call.cwd ?? process.cwd());
+    reason = check(call.command, call.cwd ?? process.cwd(), call.shell);
   } catch {
     return 0;
   }

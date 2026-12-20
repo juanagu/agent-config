@@ -7,10 +7,20 @@ const CD_COMMANDS = new Set(["cd", "pushd", "Push-Location", "Set-Location", "sl
 const PUSH_COMMANDS = new Set(["pushd", "Push-Location"]);
 const POP_COMMANDS = new Set(["popd", "Pop-Location"]);
 
-// A backslash before a newline continues the line. The git and environment rules both read the command
-// with it joined, or `git \\\n commit -m x` would split into segments that name no subcommand.
-export function joinContinuations(command) {
-  return command.replace(/\\\r?\n/g, " ");
+// The one place a shell's line continuation is defined, so the git and environment rules read it alike:
+// bash removes backslash-newline outright, PowerShell reads backtick-newline as a space. A PowerShell
+// backslash is a path separator, never a continuation. Returns how many characters it spans, or 0.
+function continuation(command, i, shell) {
+  const mark = shell === "powershell" ? "`" : "\\";
+  if (command[i] !== mark) return 0;
+  if (command[i + 1] === "\n") return 2;
+  return command[i + 1] === "\r" && command[i + 2] === "\n" ? 3 : 0;
+}
+
+// A cheap copy of the command with continuations folded, for the "does it mention git or a CLI" prefilters
+// only; the rules read the segments splitSegments builds.
+export function foldContinuations(command, shell = "bash") {
+  return shell === "powershell" ? command.replace(/`\r?\n/g, " ") : command.replace(/\\\r?\n/g, "");
 }
 
 // Git Bash and WSL write C:\x as /c/x or /mnt/c/x; path.resolve would turn those into C:\c\x.
@@ -33,7 +43,9 @@ function heredocEnd(command, from, delimiter, indented) {
 }
 
 // Splits on shell separators outside quotes, and skips heredoc bodies (a commit message is not a command).
-export function splitSegments(command) {
+// A continuation is joined here, where quotes, escapes and heredoc bodies are known: not inside single
+// quotes or a heredoc body, and not after an escaped backslash.
+export function splitSegments(command, shell = "bash") {
   const segments = [];
   let current = "";
   // The segment with every `<` inside quotes blanked, so only a heredoc opener the shell sees is found.
@@ -42,7 +54,15 @@ export function splitSegments(command) {
   let i = 0;
   while (i < command.length) {
     const ch = command[i];
-    if (quote) {
+    const skipped = quote === "'" ? 0 : continuation(command, i, shell);
+    if (skipped) {
+      if (shell === "powershell") current += " ";
+      i += skipped;
+    } else if (ch === "\\" && shell !== "powershell" && quote !== "'" && i + 1 < command.length) {
+      current += ch + command[i + 1];
+      unquoted += ch + command[i + 1];
+      i += 2;
+    } else if (quote) {
       if (ch === quote) quote = null;
       current += ch;
       unquoted += ch === "<" ? " " : ch;

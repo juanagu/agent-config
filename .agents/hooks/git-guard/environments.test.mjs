@@ -188,6 +188,11 @@ describe("the shell forms around the CLI", () => {
     blocked("cat <(fakecloud up -e production)");
     blocked("tee >(fakecloud up)");
   });
+  it("removes a backslash-newline entirely, and not after an escaped backslash", () => {
+    blocked("fakeclo\\\nud up -e production");
+    blocked("echo a\\\\\nfakecloud up -e production");
+    blocked("cat > f <<'EOF'\nx \\\nEOF\nfakecloud up -e production");
+  });
   it("reads an environment flag on a continued line", () => blocked("fakecloud up -e staging \\\n -e production"));
   it("reads a cluster ending in the environment flag", () => blocked("fakecloud up -e staging -de production"));
   it("finds it after a heredoc closed with a tab or never opened", () => {
