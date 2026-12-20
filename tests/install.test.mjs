@@ -6,7 +6,7 @@ import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirS
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { offerCodegraph, offerRtk } from "../scripts/install/global.mjs";
-import { removeLink } from "../scripts/install/link.mjs";
+import { createLinker, removeLink } from "../scripts/install/link.mjs";
 import { samePath } from "../scripts/install/paths.mjs";
 import { FIXTURE_FILES, FIXTURE_SKILLS, freshDir, makeFixtureClone } from "./support/fixture-clone.mjs";
 
@@ -28,7 +28,7 @@ const hookCommands = (settings) => (settings.hooks?.PreToolUse ?? []).flatMap((e
 const answersFile = (home) => join(home, ".config", "agent-config", "config-install.json");
 // The answers without the bookkeeping every run records: the copy hashes and the import lines written.
 const answers = (home) => {
-  const { copies, imports, links, ...rest } = readJson(answersFile(home));
+  const { copies, imports, links, origins, ...rest } = readJson(answersFile(home));
   return rest;
 };
 
@@ -343,6 +343,70 @@ test("links an earlier install made from a clone since removed (a worktree, a mo
   assert.match(result.stdout, /Removed broken skill links: other-skill/);
 });
 
+test("another clone's recorded skill and agent links stay when this clone lacks the name", (t) => {
+  const home = freshDir(t);
+  const skills = join(home, ".claude", "skills");
+  const agents = join(home, ".claude", "agents");
+  const other = makeFixtureClone(t);
+  writeFileSync(join(other, ".claude", "agents", "extra.md"), "---\nname: extra\ndescription: x\nmodel: sonnet\n---\nbody\n");
+  assert.equal(claudeHome(other, home, "--no-optional").status, 0);
+  const current = makeFixtureClone(t, { skip: [".claude/skills/other-skill", ".agents/skills/other-skill"] });
+  const result = claudeHome(current, home, "--no-optional");
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(isLinkTo(join(skills, "other-skill"), join(other, ".agents", "skills", "other-skill")), "the other clone's skill link stays");
+  assert.ok(isAgentFrom(join(agents, "extra.md"), join(other, ".claude", "agents", "extra.md")), "the other clone's agent stays");
+});
+
+test("a link to a dropped skill that the user re-pointed, or one the record does not hold, stays", (t) => {
+  const home = freshDir(t);
+  const skills = join(home, ".claude", "skills");
+  const earlier = makeFixtureClone(t);
+  assert.equal(claudeHome(earlier, home, "--no-optional").status, 0);
+  const own = join(home, "mine", "other-skill");
+  mkdirSync(own, { recursive: true });
+  rmSync(join(skills, "other-skill"));
+  symlinkSync(own, join(skills, "other-skill"), "junction");
+  const current = makeFixtureClone(t, { skip: [".claude/skills/other-skill", ".agents/skills/other-skill"] });
+  assert.equal(claudeHome(current, home, "--no-optional").status, 0);
+  assert.ok(isLinkTo(join(skills, "other-skill"), own));
+});
+
+test("a link the user re-pointed, for a skill the clone still has, is left with a message and not replaced", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const path = join(home, ".claude", "skills", "demo-skill");
+  assert.equal(claudeHome(clone, home, "--no-optional").status, 0);
+  const fork = join(home, "mine", "demo-skill");
+  mkdirSync(fork, { recursive: true });
+  rmSync(path);
+  symlinkSync(fork, path, "junction");
+  const result = claudeHome(clone, home, "--no-optional");
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(isLinkTo(path, fork));
+  assert.match(result.stdout, /Left .*demo-skill: you pointed it elsewhere/);
+  assert.ok(!backupsIn(join(home, ".claude")).length);
+});
+
+test("an edited copy of an agent the clone dropped is kept and listed, and an unedited one is removed", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const agents = join(home, ".claude", "agents");
+  mkdirSync(agents, { recursive: true });
+  const hash = (text) => createHash("sha256").update(text).digest("hex");
+  writeFileSync(join(agents, "edited.md"), "my changes");
+  writeFileSync(join(agents, "plain.md"), "as written");
+  mkdirSync(dirname(answersFile(home)), { recursive: true });
+  writeJson(answersFile(home), { copies: { [posix(join(agents, "edited.md"))]: hash("as written"), [posix(join(agents, "plain.md"))]: hash("as written") },
+    origins: { [posix(join(agents, "edited.md"))]: posix(join(clone, ".claude", "agents", "edited.md")), [posix(join(agents, "plain.md"))]: posix(join(clone, ".claude", "agents", "plain.md")) } });
+  const result = claudeHome(clone, home, "--no-optional");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(agents, "edited.md"), "utf8"), "my changes");
+  assert.ok(!existsSync(join(agents, "plain.md")));
+  assert.match(result.stdout, /Left agents the clone no longer has, since you edited them, in .*agents: edited\.md/);
+  const again = claudeHome(clone, home, "--no-optional");
+  assert.doesNotMatch(again.stdout, /since you edited them/, "listed once, then forgotten");
+});
+
 test("a dangling link of the user's own, in the skills or agents folder, is left alone", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);
@@ -432,14 +496,14 @@ test("explicit --rtk and --no-codegraph beat the defaults and are remembered, on
   const settings = readJson(join(claude, "settings.json"));
   assert.ok(hookCommands(settings).includes("rtk hook claude"));
   assert.equal(settings.permissions, undefined);
-  assert.deepEqual(answers(home), { rtk: true, codegraph: false, context7: false });
+  assert.deepEqual(answers(home), { rtk: true, codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
 
   const fresh = freshDir(t);
   assert.equal(claudeHome(clone, fresh, "--no-rtk", "--no-codegraph", "--no-context7").status, 0);
   const created = readJson(join(fresh, ".claude", "settings.json"));
   assert.equal(created.permissions, undefined, "--no-codegraph and --no-context7 are honoured when settings.json is created");
   assert.deepEqual(hookCommands(created), [guardCommand(clone, "claude")]);
-  assert.deepEqual(answers(fresh), { rtk: false, codegraph: false, context7: false });
+  assert.deepEqual(answers(fresh), { rtk: false, codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
 });
 
 // Every run here sets --home, so the server is never added for real: the installer prints the
@@ -449,9 +513,9 @@ test("--context7 adds the allow rule once and prints the command the server need
   const home = freshDir(t);
   const first = claudeHome(clone, home, "--no-rtk", "--no-codegraph", "--context7");
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /--home is not your home directory: Context7 was not added .* claude mcp add --scope user --transport http context7 https:\/\/mcp\.context7\.com\/mcp/);
+  assert.match(first.stdout, /--home is not your home directory .*the Context7 server was not looked for or added .* claude mcp add --scope user --transport http context7 https:\/\/mcp\.context7\.com\/mcp/);
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
-  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7: true });
+  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7Rule: true });
 
   assert.equal(claudeHome(clone, home, "--no-rtk", "--no-codegraph", "--context7").status, 0);
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
@@ -459,12 +523,12 @@ test("--context7 adds the allow rule once and prints the command the server need
 
 // The home is a temp dir posing as the real one, and a stub `claude` (a .cmd on Windows, the form
 // an npm install leaves) records what it was called with.
-function stubClaudeAtRealHome(t) {
+function stubClaudeAtRealHome(t, exitCode = 0) {
   const home = freshDir(t);
   const bin = freshDir(t);
   const record = join(bin, "args.txt");
-  if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@echo %*> "${record}"\r\n`);
-  else writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" > "${record}"\n`, { mode: 0o755 });
+  if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@echo %*> "${record}"\r\n@exit /b ${exitCode}\r\n`);
+  else writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" > "${record}"\nexit ${exitCode}\n`, { mode: 0o755 });
   const env = prependToPath(bin, { ...process.env, HOME: home, USERPROFILE: home });
   const clone = makeFixtureClone(t);
   const run = (...extra) => install(clone, ["--global", "--home", home, "--tool", "claude", "--skip-skills", "--no-rtk", "--no-codegraph", ...extra], env);
@@ -496,17 +560,93 @@ test("without a terminal or a flag, Context7 is not added; a server already ther
 });
 
 test("a Context7 server already in ~/.claude.json gets only the allow rule, and nothing once both are there", (t) => {
-  const clone = makeFixtureClone(t);
-  const home = freshDir(t);
+  const { home, record, run } = stubClaudeAtRealHome(t);
   writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http", url: "https://mcp.context7.com/mcp" } } });
-  const result = claudeHome(clone, home, "--no-rtk", "--no-codegraph", "--context7");
+  const result = run("--context7");
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(result.stdout, /Context7 was not added/);
+  assert.ok(!existsSync(record), "the server is there, so claude mcp add must not run");
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
 
-  const again = claudeHome(clone, home, "--no-rtk", "--no-codegraph", "--no-context7");
+  const again = run("--no-context7");
   assert.equal(again.status, 0, again.stderr);
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"], "a later no removes nothing");
+});
+
+test("a yes to the rule alone is not a yes to the server, and --no-context7 declines the server and the rule", (t) => {
+  const { home, record, run } = stubClaudeAtRealHome(t);
+  const claudeJson = join(home, ".claude.json");
+  writeJson(claudeJson, { mcpServers: { context7: { type: "http" } } });
+  assert.equal(run("--context7").status, 0);
+  assert.equal(answers(home).context7Rule, true);
+  assert.equal(answers(home).context7, undefined);
+
+  writeJson(claudeJson, {});
+  assert.equal(run().status, 0);
+  assert.ok(!existsSync(record), "the earlier yes was to the rule, so the server is not re-added");
+
+  const other = stubClaudeAtRealHome(t);
+  assert.equal(other.run("--no-context7").status, 0);
+  assert.equal(answers(other.home).context7, false);
+  assert.equal(answers(other.home).context7Rule, false);
+  writeJson(join(other.home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
+  assert.equal(other.run().status, 0);
+  assert.equal(readJson(join(other.home, ".claude", "settings.json")).permissions, undefined, "no rule against the earlier no");
+});
+
+test("an earlier no saved before the rule had its own question still reads as a no to the rule", (t) => {
+  const { home, run } = stubClaudeAtRealHome(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(answersFile(home), { context7: false });
+  writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
+  assert.equal(run().status, 0);
+  assert.equal(readJson(join(home, ".claude", "settings.json")).permissions, undefined);
+});
+test("a no to the server saved after the migration leaves the rule question open", (t) => {
+  const { home, run } = stubClaudeAtRealHome(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(answersFile(home), { context7: false, context7Migrated: true });
+  writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
+  assert.equal(run().status, 0);
+  assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"], "the rule is still offered, and a known server defaults it to yes");
+});
+
+test("an old single answer is copied into the rule's own key once, and marked", (t) => {
+  const { home, run } = stubClaudeAtRealHome(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(answersFile(home), { context7: false });
+  writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
+  assert.equal(run().status, 0);
+  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7Rule: false, context7Migrated: true });
+});
+
+test("an old yes may have meant the rule alone: it migrates to the rule, and the absent server is not added unasked", (t) => {
+  const { home, record, run } = stubClaudeAtRealHome(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(answersFile(home), { context7: true });
+  assert.equal(run().status, 0);
+  assert.ok(!existsSync(record), "claude mcp add must not run on an old yes");
+  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7Rule: true, context7Migrated: true });
+});
+
+test("a failed claude mcp add writes no rule and keeps no yes, so the next run asks again", (t) => {
+  const { home, run } = stubClaudeAtRealHome(t, 1);
+  const first = run("--context7");
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /claude mcp add failed: Context7 was not added/);
+  assert.equal(readJson(join(home, ".claude", "settings.json")).permissions, undefined);
+  assert.equal(answers(home).context7, undefined);
+});
+
+test("an unreadable ~/.claude.json is unknown: the server is not added and the rule alone is offered", (t) => {
+  const { home, record, run } = stubClaudeAtRealHome(t);
+  writeFileSync(join(home, ".claude.json"), "{ not json");
+  const result = run("--context7");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Could not read .*\.claude\.json.*Context7 server was not added/);
+  assert.ok(!existsSync(record));
+  assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
+  assert.equal(answers(home).context7Rule, true);
 });
 
 test("an earlier no to the git-guard hook is honoured under --no-optional", (t) => {
@@ -1207,4 +1347,20 @@ test("--global --mode writes the machine's default, and an unknown mode fails be
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /Unknown mode relaxed\. Known: poc, startup, enterprise/);
   assert.deepEqual(readdirSync(untouched), []);
+});
+
+test("a copy is forgotten only by the clone that made it", (t) => {
+  const dir = freshDir(t);
+  const [mine, theirs] = [join(freshDir(t), "agents"), join(freshDir(t), "agents")];
+  for (const folder of [mine, theirs]) mkdirSync(folder);
+  writeFileSync(join(mine, "a.md"), "a");
+  writeFileSync(join(theirs, "b.md"), "b");
+  const [copies, origins] = [{}, {}];
+  const linker = createLinker(dir, copies, {}, {}, origins);
+  linker.copy(join(dir, "a.md"), join(mine, "a.md"));
+  linker.copy(join(dir, "b.md"), join(theirs, "b.md"));
+  assert.equal(linker.forgetCopy(join(dir, "b.md"), mine), false);
+  assert.ok(existsSync(join(dir, "b.md")), "another clone's copy stays");
+  assert.equal(linker.forgetCopy(join(dir, "a.md"), mine), "removed");
+  assert.ok(!existsSync(join(dir, "a.md")));
 });

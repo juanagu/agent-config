@@ -5,12 +5,11 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { linkRepoAgents } from "./agents.mjs";
-import * as context7 from "./context7.mjs";
+import { offerContext7 } from "./context7-offer.mjs";
 import { hasCommand } from "./env.mjs";
 import { readJson, writeJson } from "./json.mjs";
 import { createLinker } from "./link.mjs";
 import * as nudge from "./nudge.mjs";
-import { isRealHome } from "./paths.mjs";
 import * as settings from "./settings.mjs";
 import { linkRepoSkills } from "./skills.mjs";
 import { globalTargets } from "./targets.mjs";
@@ -28,20 +27,23 @@ export async function installGlobal(tool, repoDir, home, prompter, flags) {
   // Everything that must parse is read first, so a broken file leaves the folder as it was.
   const current = tool === "claude" ? settings.readSettings(target.dir) : readHookFiles(tool, target, home);
   mkdirSync(target.dir, { recursive: true });
-  const linker = createLinker(target.dir, prompter.copies, prompter.imports, prompter.links);
+  const linker = createLinker(target.dir, prompter.copies, prompter.imports, prompter.links, prompter.origins);
   const agents = linkRepoAgents(linker, repoDir, target.agents);
   mkdirSync(target.skillsDir, { recursive: true });
-  linkRepoSkills(linker, repoDir, target.skillsDir);
+  const droppedSkills = linkRepoSkills(linker, repoDir, target.skillsDir);
   const swept = linker.sweepBrokenLinks(target.skillsDir);
   if (tool === "claude") await installClaude(repoDir, home, target, linker, current, prompter, flags);
   else await installRegistration(tool, repoDir, target, linker, current, prompter, flags);
   console.log(`Linked ${target.dir} to ${repoDir} (${tool}${agents.copied ? "; agents copied, since file links need a privilege here" : ""}).`);
   if (agents.removed.length) console.log(`Removed agents the clone no longer has: ${agents.removed.join(", ")}`);
+  if (droppedSkills.length) console.log(`Removed links to skills the clone no longer has: ${droppedSkills.join(", ")}`);
   if (swept.removed.length) console.log(`Removed broken skill links: ${swept.removed.join(", ")}`);
+  if (agents.edited.length) console.log(`Left agents the clone no longer has, since you edited them, in ${target.agents.dir}: ${agents.edited.join(", ")}. Remove them if you no longer need them.`);
   for (const [dir, names] of [[target.skillsDir, swept.left], [target.agents.dir, agents.left]]) {
     if (names.length) console.log(`Left broken links the installer has no record of, in ${dir}: ${names.join(", ")}. Remove them if you no longer need them.`);
   }
   if (NOTES[tool]) console.log(NOTES[tool]);
+  for (const path of linker.repointedLinks()) console.log(`Left ${path}: you pointed it elsewhere, and the clone has an entry of that name. Remove the link to have it follow the clone.`);
   const backup = linker.backupDir();
   if (backup) console.log(`Replaced files were moved to ${backup}`);
   return { linker, skillsDir: target.skillsDir };
@@ -180,41 +182,6 @@ function once(compute) {
     if (!done) [value, done] = [compute(), true];
     return value;
   };
-}
-
-// Context7 serves the library docs the standards send an agent to. One answer covers the server
-// and the rule that lets its tools run without a prompt; with the server already there, the
-// question is about the rule alone. Adding the server sends queries to a third party, so it takes
-// a yes (typed, --context7 or --yes): a run without a terminal adds only the rule, for a server
-// already there.
-async function offerContext7(current, prompter, flags, home) {
-  warnContext7Leftovers(home);
-  const registered = context7.isRegistered(home);
-  const allowed = settings.hasAllowRule(current, context7.CONTEXT7_RULE);
-  if (registered && allowed) return false;
-  const question = registered
-    ? "Allow the Context7 MCP tools without a prompt?"
-    : "Add Context7, an MCP server for current library docs (no key needed), and allow its tools without a prompt?";
-  const add = flags.context7 !== null ? prompter.decide("context7", flags.context7) : await prompter.confirm("context7", question, registered);
-  if (!add) return false;
-  if (!registered) registerContext7(home);
-  if (allowed) return false;
-  settings.addAllowRule(current, context7.CONTEXT7_RULE);
-  return true;
-}
-
-// `claude mcp add` writes the real ~/.claude.json, so a run with another --home only says how.
-function registerContext7(home) {
-  const manual = `Add it with: ${context7.ADD_COMMAND}`;
-  if (!isRealHome(home)) console.log(`--home is not your home directory: Context7 was not added to the real ~/.claude.json. ${manual}`);
-  else if (!hasCommand("claude")) console.log(`The claude CLI is not on PATH: Context7 was not added. ${manual}`);
-  else if (!context7.register()) console.log(`claude mcp add failed: Context7 was not added. ${manual}`);
-}
-
-// The files are the user's, so they are named, never deleted.
-function warnContext7Leftovers(home) {
-  const found = context7.setupLeftovers(home);
-  if (found.length) console.log(`Context7's own setup left ${found.join(" and ")}: they tell the agent to always query Context7, against the standards' order. Delete them (docs/claude-code.md, Library docs).`);
 }
 
 // A session-start nudge, for every tool: --no-<name>-nudge takes it out and records the no; an
