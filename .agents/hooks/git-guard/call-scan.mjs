@@ -1,0 +1,139 @@
+// How a command line is read for the calls a rule declares: runners and wrappers, substitutions, shell
+// strings, heredocs and line continuations, shared by the protected-environment and protected-database
+// rules. A rule supplies `find(word)` (the match a word makes, or null) and `reason(raws, index, match)`;
+// this file knows no CLI. Fail closed: a declared word is a call wherever it sits.
+import path from "node:path";
+import { foldContinuations, splitSegments } from "./shell-parse.mjs";
+
+const SHELLS = "bash|sh|zsh|dash|ksh|fish|pwsh|powershell";
+const isShellStringFlag = (t) => /^-[a-zA-Z]*c$/.test(t) || ["-command", "/c"].includes(t.toLowerCase());
+// Shell punctuation glued to a word: `(cli`, `$(cli`, `<(cli`, `` `cli ``, `{cli`, `x="$(cli`, `cli)`.
+const LEADING = /^.*(\$\(|`|[<>]\()|^[({&]+/;
+const TRAILING = /[)`};"']+$/;
+const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\s|\)|"|$)/g;
+const SHELL_HEREDOC = new RegExp(`\\b(?:${SHELLS})\\b[^\\n]*<<-?\\s*(['"]?)(\\w+)\\1[^\\n]*\\n([\\s\\S]*?)\\n\\s*\\2(?=\\s|$)`, "g");
+
+// A value the shell works out at run time (`$E`, `$(cat env)`, a glob, `produc"tion"`) could be any
+// environment, so it is read as a protected one.
+export const EXPANDED = /[$`*?[\]{}"'\\]/;
+export const UNKNOWN = "an environment the shell expands at run time";
+// A redirection (`>`, `2>>`, `<`, `&>`), which takes the next word as its file unless one is attached.
+const REDIRECT = /^(\d*|&)(>>?|<)(&\d*)?$/;
+const ATTACHED_REDIRECT = /^(\d*|&)(>>?|<)\S+$/;
+
+export const lower = (value) => String(value).toLowerCase();
+export const toList = (value) => (Array.isArray(value) ? value : [value]);
+export const isQuoted = (raw) => /^["']/.test(raw);
+export const unquote = (raw) => raw.replace(/^["']|["']$/g, "");
+
+// The command's own name, without a directory or Windows' .exe.
+export const commandName = (word) => lower(path.basename(word.replace(/\\/g, "/"))).replace(/\.exe$/, "");
+
+// The forms a word can be declared as: as written (`@scope/cli`), its basename (`/usr/bin/cli`, `cli.exe`), or
+// either without a package version (`@scope/cli@latest`, `cli@3`), after shell punctuation is stripped.
+export function wordCandidates(raw) {
+  const word = raw.replace(LEADING, "").replace(TRAILING, "");
+  const unversioned = word.replace(/(?<=.)@[^/@]*$/, "");
+  return [word, unversioned].flatMap((w) => [lower(w), commandName(w)]);
+}
+
+// The value a token gives one of the flags: `--env x`, `--env=x`, a short flag's attached `-ex`, or the next
+// word after a cluster ending in it (`-de x`). A next token that is itself an option is no value.
+export function flagValue(args, i, flag) {
+  const arg = args[i];
+  const short = /^-[^-]$/.test(flag);
+  const endsCluster = short && /^-[a-zA-Z]{2,}$/.test(arg) && arg.endsWith(flag[1]) && !arg.startsWith(flag);
+  if (arg === flag || endsCluster) return args[i + 1] && !args[i + 1].startsWith("-") ? { value: args[i + 1], width: 2 } : { value: "", width: 1 };
+  if (arg.startsWith(`${flag}=`)) return { value: arg.slice(flag.length + 1), width: 1 };
+  return short && arg.startsWith(flag) ? { value: arg.slice(flag.length), width: 1 } : null;
+}
+
+// Every environment the arguments name, and the arguments left once those are removed. A flag left without
+// a value names nothing, so the CLI would fall back to the linked environment; one after `--` belongs to the
+// program the CLI runs.
+export function readArgs(args, flags) {
+  const environments = [];
+  const rest = [];
+  for (let i = 0; i < args.length; ) {
+    if (args[i] === "--") {
+      rest.push(...args.slice(i));
+      break;
+    }
+    const found = flags.map((f) => flagValue(args, i, f)).find(Boolean);
+    if (!found) rest.push(args[i++]);
+    else {
+      const value = lower(unquote(found.value));
+      if (value) environments.push(EXPANDED.test(value) ? UNKNOWN : value);
+      i += found.width;
+    }
+  }
+  return { environments, rest };
+}
+
+// The arguments of the call at `start`: up to a background `&`, or through a word that closes a substitution.
+// Redirections and their files are the shell's, not the CLI's.
+export function argsFrom(raws, start) {
+  const args = [];
+  let skipNext = false;
+  for (const raw of raws.slice(start + 1)) {
+    if (raw === "&") break;
+    if (skipNext || REDIRECT.test(raw) || ATTACHED_REDIRECT.test(raw)) {
+      skipNext = !skipNext && REDIRECT.test(raw) && !/&\d*$/.test(raw);
+      continue;
+    }
+    args.push(isQuoted(raw) ? unquote(raw) : raw.replace(TRAILING, ""));
+    if (!isQuoted(raw) && /[)`]["']*$/.test(raw)) break;
+  }
+  return args;
+}
+
+// Text the shell runs from inside a quoted word: a shell's -c string whole, and the `$( … )` and backticks of
+// a double-quoted one with its heredoc bodies taken out (a commit message is not a command).
+function executedText(raws, j, shell) {
+  const raw = raws[j];
+  if (j > 0 && isShellStringFlag(raws[j - 1])) return [{ text: unquote(raw), shell: shellBefore(raws, j - 1) ?? shell }];
+  if (!raw.startsWith('"')) return [];
+  const text = unquote(raw).replace(HEREDOC, "");
+  return [...text.matchAll(/\$\(|`/g)].map((m) => ({ text: text.slice(m.index + m[0].length), shell }));
+}
+
+// The shell a `-c` or `-Command` string is read by: the nearest shell word before its flag.
+function shellBefore(raws, flagIndex) {
+  const word = raws.slice(0, flagIndex).reverse().map((w) => commandName(unquote(w))).find((n) => new RegExp(`^(${SHELLS})$`).test(n));
+  if (!word) return null;
+  return /^(pwsh|powershell)$/.test(word) ? "powershell" : "bash";
+}
+
+// A single `&` runs what is before it in the background: `a&b` is two calls, while `&&`, `2>&1` and `&>` are not.
+const splitBackground = (raws) => raws.flatMap((t) => (isQuoted(t) ? [t] : t.split(/(?<![&>])(&)(?![&>])/).filter(Boolean)));
+
+function segmentReason(segment, calls, shell) {
+  const text = segment.replace(HEREDOC, " ");
+  const raws = splitBackground(text.match(/"[^"]*"|'[^']*'|\S+/g) ?? []);
+  for (let j = 0; j < raws.length; j++) {
+    const inner = isQuoted(raws[j]) ? executedText(raws, j, shell) : [];
+    for (const nested of inner) {
+      const reason = scanCommandLine(nested.text, calls, nested.shell);
+      if (reason) return reason;
+    }
+    // A quoted word may still be the command (`"/opt/my tools/cli"`, `& 'C:\\Program Files\\cli.exe'`).
+    const match = calls.find(isQuoted(raws[j]) ? unquote(raws[j]) : raws[j]);
+    const reason = match && calls.reason(raws, j, match);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+// The first reason `calls` gives for a call anywhere in the line, or null.
+export function scanCommandLine(commandLine, calls, shell = "bash") {
+  // Folded first, so `bash \` + newline + `<<EOF` is still a shell receiving a heredoc.
+  for (const [, , , body] of foldContinuations(commandLine, shell).matchAll(SHELL_HEREDOC)) {
+    const reason = scanCommandLine(body, calls, shell);
+    if (reason) return reason;
+  }
+  for (const segment of splitSegments(commandLine, shell)) {
+    const reason = segmentReason(segment, calls, shell);
+    if (reason) return reason;
+  }
+  return null;
+}

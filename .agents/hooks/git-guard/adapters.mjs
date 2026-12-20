@@ -4,6 +4,10 @@
 const CLAUDE_SHELLS = new Set(["Bash", "PowerShell"]);
 const COPILOT_SHELLS = new Set(["bash", "powershell", "Bash"]);
 const ANTIGRAVITY_SHELL = "run_command";
+const CLAUDE_MCP_PREFIX = "mcp__";
+
+// An MCP call as the database rule reads it: the tool's full name and its input.
+const mcpCall = (name, input) => ({ mcp: { name, input } });
 
 // Copilot may hand the tool arguments over as a JSON string rather than an object.
 function asObject(value) {
@@ -26,18 +30,23 @@ function denyJson(payload) {
 export const ADAPTERS = {
   // PreToolUse on Bash|PowerShell. Exit 2 blocks and the stderr text is shown to the model.
   claude: {
-    read: (input) =>
-      CLAUDE_SHELLS.has(input.tool_name)
-        ? { command: input.tool_input?.command ?? "", cwd: input.cwd, shell: shellOf(input.tool_name) }
-        : null,
+    read: (input) => {
+      if (input.tool_name?.startsWith(CLAUDE_MCP_PREFIX)) return mcpCall(input.tool_name, input.tool_input);
+      if (!CLAUDE_SHELLS.has(input.tool_name)) return null;
+      return { command: input.tool_input?.command ?? "", cwd: input.cwd, shell: shellOf(input.tool_name) };
+    },
     deny: (reason) => {
       process.stderr.write(`${reason}\n`);
       return 2;
     },
   },
-  // beforeShellExecution: the event itself is shell-only. `continue` stays true: deny this command, not the agent.
+  // beforeShellExecution (`command`) and beforeMCPExecution (`tool_name`, `tool_input`, `mcp_server_name`).
+  // `continue` stays true: deny this command, not the agent.
   cursor: {
-    read: (input) => ({ command: input.command ?? "", cwd: input.cwd }),
+    read: (input) => {
+      if (input.tool_name) return mcpCall(`${input.mcp_server_name ?? ""}__${input.tool_name}`, input.tool_input);
+      return { command: input.command ?? "", cwd: input.cwd };
+    },
     deny: (reason) => denyJson({ continue: true, permission: "deny", user_message: reason, agent_message: reason }),
   },
   // preToolUse (camelCase: toolName bash|powershell, toolArgs) or the PascalCase PreToolUse form, which

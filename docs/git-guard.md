@@ -12,6 +12,7 @@ The exact forms are the header comment of `.agents/hooks/git-guard/git-guard.mjs
 - **In a poc** (`AGENTS.md`, Modes; `.agents/hooks/mode.mjs` reads the repo's `.agents/mode.json` as committed on trunk: `origin/<trunk>` when it exists, else the local trunk; a machine default is never poc), commits on trunk and plain pushes to it are allowed. Deleting trunk (`--delete`, `:main`), rewriting it (a force, `+`, `--mirror`, `--prune`) and everything else on this list stay blocked. A mode file only in the working tree or on a branch relaxes nothing. A missing or broken mode file means startup, so nothing is relaxed by accident.
 - **Switching branches in a protected checkout**: `switch`, `checkout`, `gh pr checkout`, `gh co`, `git stash branch`, and a stash push, save, pop or apply there, because each rewrites the served working tree. The block message gives the worktree recipe instead.
 - **A declared CLI aimed at a protected environment**: see [Protected environments](#protected-environments).
+- **A production D1 database's remote**: `wrangler d1 …` on a database listed under `protectedDatabases`, a listed production-only package script, and a Cloudflare MCP call that mentions such a database: see [Protected databases](#protected-databases).
 - **Unsafe stash forms anywhere**: an entry without a message, a `pop`/`apply`/`drop`/`branch` without a stash reference, `clear`. The stash stack is shared across worktrees and sessions, so only a tagged entry applied by hash is safe.
 
 It follows `cd`, `pushd`/`popd`, `Set-Location`, `git -C`, compound commands, heredocs (a commit message is not a command; `<<-` closes on a tab-indented delimiter, and a `<<` inside quotes or a `<<<` here-string opens nothing), Git Bash paths on Windows, and `git.exe`/`gh.exe`. Any error inside the hook fails open: the command runs. It is a guard against forgetting, not a security boundary.
@@ -55,24 +56,53 @@ A hosting or infrastructure CLI can open a shell in a running production service
 
 An MCP connector for the same provider doesn't go through the shell, so this hook never sees its calls, and it holds its own login. A tool's deny rules match tool names, not their arguments, so they can't say "only this environment". Where the connector can act on the whole account, deny every one of its tools, reads included: a read such as listing variables returns secrets. In Claude Code a deny rule on the server does it (`docs/claude-code.md`, Using it); in Cursor, Copilot and Antigravity, turn the connector off in that tool's MCP settings for any session that should not touch the account.
 
+## Protected databases
+
+A production database is reached by a connection string, and also by `wrangler d1 execute <name> --remote`, which runs whatever SQL it is given against live data, and by the Cloudflare MCP tools, which hold the account's login. List each one, in the same file:
+
+```json
+{
+  "protectedDatabases": [
+    {
+      "provider": "cloudflare-d1",
+      "names": ["<database name>", "<database id>"],
+      "binding": "DB",
+      "environments": ["production", "default"],
+      "scripts": ["db:prod", { "name": "migrate", "args": ["--env", "production"] }]
+    }
+  ],
+  "protectedDatabaseMcpTools": "cloudflare"
+}
+```
+
+- **`names`** (required, at least one): the database's name and id. **`provider`** is required and is `cloudflare-d1` for now; an entry without it, or with no names, is skipped, as are bad optional parts (a non-string binding, a script without a name).
+- **`binding`** and **`environments`**: wrangler takes a binding name where it takes a database. The binding is the protected database when `--env` (or `-e`) is one of `environments`; `default` stands for no `--env`. An `--env` the shell expands at run time is read as protected.
+- **`wrangler d1 …` is refused when it names a protected database and reaches its remote.** `execute`, `export` and `migrations` act on the local database unless `--remote` is given (`--remote=false` is local); every other subcommand that takes a database (`info`, `delete`, `time-travel`, `insights`, and any future one) is always remote. Allowed: `--local`, the default of the first three, `--preview`, any other database, `list`, `create`, `insights` with no name, help. A database word the shell expands at run time (`$DB`, `$(cat db)`) is read as protected, and so is a bare `$FLAGS` after the database, which could be `--remote`. A flag's value (`--command`, `--file`) is never read as the database.
+- **Where it is found** is where the environment rule finds a declared CLI (`call-scan.mjs`): behind `npx`, `bunx`, `pnpm dlx`, `npm exec`, wrappers, `$( … )`, shell strings, heredocs and continuations, with `wrangler@4`, a path or `.exe`.
+- **`scripts`**: `npm|pnpm|yarn|bun run <script>` (and `npm run-script`, and `yarn <script>`, `pnpm <script>`) is refused for a listed script. A script given as `{ "name", "args" }` is refused only when the call carries those arguments in a row (`--env production` and `--env=production` read alike, before or after `--`; a value the shell expands counts as a match). A listed name that is only an argument to something else (`npm install db:prod`) is not a call.
+- **Cloudflare MCP tools** (Claude Code and Cursor): a tool whose name matches `protectedDatabaseMcpTools` (a case-insensitive regular expression; default `cloudflare`, which covers `mcp__cloudflare__execute` and `mcp__claude_ai_Cloudflare_Developer_Platform__d1_database_query`; Cursor's name is `<server>__<tool>`) is refused when its input, read as JSON text anywhere in it, holds a listed name or id as a whole identifier (`acme-prod` in code, `database_id`; `acme-prod-copy` is another database). With no `protectedDatabases` the call passes after one config read. The Claude Code matcher is `Bash|PowerShell|mcp__.*`, so the pattern in the config decides which MCP tools are read; the global installer widens an older `Bash|PowerShell` entry, and adds Cursor's `beforeMCPExecution` next to its `beforeShellExecution`. Copilot and Antigravity: not read, because their hook documentation lists no MCP event (Copilot's `preToolUse` takes any tool name but its arguments are untyped there); turn the Cloudflare connector off, or deny its tools, in those tools.
+- **Verified against** wrangler 4.176.0's `wrangler d1 --help` and each subcommand's help (the `--local`, `--remote` and `--preview` flags and which are the default), 2026-12-20.
+
+Like the environment rule it reads one command line: a SQL file, a script, or code that builds the database name from pieces (`"acme-" + "prod"` in an MCP call's code) is not read.
+
 ## Accepted limits
 
 The guard reads one command line, not what a program later runs, so these stay open by design:
 
 - **Scripts, aliases, functions, `eval`, a variable holding a CLI's name (`$CLI up`)**: the line that reaches the hook names none of them as the command, and what a script or alias expands to never passes through it. Closing this would mean reading files and shell state, which is a sandbox's job, not a hook's.
 - **Cost**: every shell command spawns the hook and reads `git-guard.json` before the `git|gh` check. Measured on macOS, 50 runs of `ls -la`: process start is 60 to 100 ms with or without the file, and the config read, rule loading and check take about 0.2 ms in process, far under the 5 ms line, so there is no cache. Revisit if the config grows large.
-- **Shell forms not yet covered** will turn up. Each is a test in `environments.test.mjs` (or `git-guard.test.mjs` for the git rules) first, then the fix; a false refusal of a common command (a commit, a PR body, help) comes before a new bypass.
+- **Shell forms not yet covered** will turn up. Each is a test in `environments.test.mjs` or `databases.test.mjs` (or `git-guard.test.mjs` for the git rules) first, then the fix; a false refusal of a common command (a commit, a PR body, help) comes before a new bypass.
 
 Line continuations are joined inside `splitSegments` (`shell-parse.mjs`), where quotes, escapes and heredoc bodies are known, for both the git rules and the environment rule: in the Bash tool an unescaped backslash-newline is removed outright, as bash does (not inside single quotes or a heredoc body); in the PowerShell tool a backtick-newline reads as a space and a backslash is a path separator, never a continuation. Cursor and Antigravity do not say which shell runs. On Windows, where it is usually PowerShell, their commands are checked both ways, as bash and as PowerShell, and refused if either reading refuses; elsewhere they are read as bash only, since a PowerShell reading would split a bash string at an escaped quote and refuse what bash runs. A `-c` or `-Command` string is read by the shell named before the flag.
 
 ## One core, one adapter per tool
 
-`check(command, cwd, shell)` knows git and shells and nothing about any tool; the protected-environment rule is `environments.mjs` and the config file `config.mjs`. `main()` reads stdin, picks the adapter named by `--tool`, and answers in that tool's dialect:
+`check(command, cwd, shell)` knows git and shells and nothing about any tool; the protected-environment rule is `environments.mjs`, the protected-database rule `databases.mjs` (shell) and `database-mcp.mjs` (MCP tools), both reading command lines through `call-scan.mjs`, and the config file `config.mjs`. `main()` reads stdin, picks the adapter named by `--tool`, and answers in that tool's dialect:
 
 | `--tool` | Reads the command from | Answers a block with |
 | --- | --- | --- |
-| `claude` (default) | `tool_input.command` when `tool_name` is `Bash` or `PowerShell` | exit 2, reason on stderr |
-| `cursor` | `command` | `{"continue":true,"permission":"deny","user_message":…,"agent_message":…}` |
+| `claude` (default) | `tool_input.command` when `tool_name` is `Bash` or `PowerShell`; `tool_input` whole when it starts `mcp__` | exit 2, reason on stderr |
+| `cursor` | `command`; `tool_name`, `tool_input` and `mcp_server_name` for `beforeMCPExecution` | `{"continue":true,"permission":"deny","user_message":…,"agent_message":…}` |
 | `copilot` | `toolArgs.command` when `toolName` is `bash`/`powershell`, or `tool_input.command` when `tool_name` is `Bash` | `{"permissionDecision":"deny","permissionDecisionReason":…}` |
 | `antigravity` | `toolCall.args.CommandLine` when `toolCall.name` is `run_command` | `{"decision":"deny","reason":…}` |
 

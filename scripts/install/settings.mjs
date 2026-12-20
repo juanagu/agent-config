@@ -5,10 +5,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson } from "./json.mjs";
 import { toPosix } from "./paths.mjs";
+import { CLAUDE_GUARD_MATCHER } from "../build/targets.mjs";
 import { GUARD_SCRIPT } from "./targets.mjs";
 
 export const GIT_GUARD_NEEDLE = "git-guard.mjs";
-export const GIT_GUARD_MATCHER = "Bash|PowerShell";
+export const GIT_GUARD_MATCHER = CLAUDE_GUARD_MATCHER;
 export const RTK_NEEDLE = "rtk hook";
 export const RTK_MATCHER = "Bash";
 export const RTK_COMMAND = "rtk hook claude";
@@ -138,14 +139,28 @@ export function guardCommandIn(registration) {
 }
 
 // A matcher for git and gh alone would hide the declared deploy CLIs from the guard, so a guard entry
-// carrying exactly this one loses it; any other matcher is the user's.
+// carrying exactly this one loses it; the shell-only matcher would hide the MCP tools, so it becomes the
+// current one. Any other matcher is the user's.
 const RETIRED_GUARD_MATCHER = "\\b(git|gh)\\b";
+const SHELL_ONLY_GUARD_MATCHER = "Bash|PowerShell";
 
 function dropRetiredMatchers(value, paths) {
   for (const path of paths) {
     for (const entry of arrayAt(value, path)) {
-      if (runsScript(entry, GIT_GUARD_NEEDLE) && entry.matcher === RETIRED_GUARD_MATCHER) delete entry.matcher;
+      if (!runsScript(entry, GIT_GUARD_NEEDLE)) continue;
+      if (entry.matcher === RETIRED_GUARD_MATCHER) delete entry.matcher;
+      if (entry.matcher === SHELL_ONLY_GUARD_MATCHER) entry.matcher = GIT_GUARD_MATCHER;
     }
+  }
+}
+
+// A hook event the registration has that the user's file lacks (Cursor's beforeMCPExecution, added after
+// beforeShellExecution) is added whole; one the file has is left as the user keeps it.
+function addMissingEvents(value, registration, paths) {
+  for (const path of paths) {
+    if (arrayAt(value, path).length > 0) continue;
+    const parent = path.slice(0, -1).reduce((node, key) => (node[key] ??= {}), value);
+    parent[path.at(-1)] = structuredClone(arrayAt(registration, path));
   }
 }
 
@@ -158,7 +173,10 @@ export function registerGuard(current, registration) {
   const next = structuredClone(current);
   const paths = hookArrayPaths(registration, GIT_GUARD_NEEDLE);
   const found = repointCommands(next, GIT_GUARD_NEEDLE, command, paths);
-  if (found) dropRetiredMatchers(next, paths);
+  if (found) {
+    dropRetiredMatchers(next, paths);
+    addMissingEvents(next, registration, paths);
+  }
   const value = found ? next : mergeRegistration(current, registration);
   return { value, changed: JSON.stringify(value) !== JSON.stringify(current) };
 }
