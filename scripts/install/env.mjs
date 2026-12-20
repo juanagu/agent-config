@@ -98,14 +98,14 @@ function refuseToOrphan(repoDir, pinnedRef) {
 }
 
 // A clone on another branch than the one a ref names is the user's to move: it may hold work.
-export function refuseOtherBranch(repoDir, ref) {
+export function refuseOtherBranch(repoDir, ref, source = "--repo names") {
   const current = git(repoDir, ["symbolic-ref", "--short", "-q", "HEAD"]);
   if (!ref || current.status !== 0) return;
   const branch = current.stdout.trim();
   fetchIfUnknown(repoDir, ref);
   const isBranch = isBranchRef(repoDir, ref);
   if (isBranch ? branch === ref : !isTagRef(repoDir, ref)) return;
-  throw new Error(`${repoDir} is on branch ${branch}, but --repo names ${ref}. It may hold your work, so it is not switched for you: run ${switchCommand(repoDir, ref)} and update again.`);
+  throw new Error(`${repoDir} is on branch ${branch}, but ${source} ${ref}. It may hold your work, so it is not switched for you: run ${switchCommand(repoDir, ref)} and update again.`);
 }
 
 // A tag or branch published since the last fetch matches nothing yet; fetching first keeps it from

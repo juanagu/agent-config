@@ -274,3 +274,33 @@ test("the bootstrapper reads only --home from the installer's flags", () => {
   assert.equal(homeFromArgs(["--global", "--future-flag"]), null);
   assert.equal(homeFromArgs(["--home"]), null);
 });
+
+test("a clone on another branch than its package.json pins is refused, naming where the pin came from; a saved pin alone is not", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("tag", "v1");
+
+  const tmp = freshDir(t, "agent-config-package-pin-");
+  const home = join(tmp, "home");
+  const env = cleanGitEnv();
+  delete env.AGENT_CONFIG_REF;
+  const bootstrapInto = (clone, repo) => spawnSync(process.execPath, [bootstrap, "--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env: { ...env, AGENT_CONFIG_DIR: "" } });
+
+  const saved = join(tmp, "saved");
+  assert.equal(bootstrapInto(saved, `${upstream}#v1`).status, 0);
+  execFileSync("git", ["-C", saved, "switch", "-q", "main"], { env: cleanGitEnv() });
+  const plain = bootstrapInto(saved, upstream);
+  assert.equal(plain.status, 0, "a saved pin alone never refuses a clone moved onto a branch");
+
+  const pkg = JSON.parse(readFileSync(join(upstream, "package.json"), "utf8"));
+  writeFileSync(join(upstream, "package.json"), JSON.stringify({ ...pkg, repository: "github:owner/agent-config#v1" }));
+  git("commit", "-q", "-am", "pin v1 in package.json");
+  const pinned = join(tmp, "pinned");
+  assert.equal(bootstrapInto(pinned, upstream).status, 0);
+  const refused = bootstrapInto(pinned, upstream);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /is on branch main, but package\.json pins v1.*switch --detach v1/);
+});

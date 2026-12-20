@@ -10,7 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { cloneTargetFromPackage, homeFromArgs, parseBootstrapArgs, parseRepoArg, resolvePinnedRef, sameRepo } from "../scripts/install/bootstrap.mjs";
+import { cloneTargetFromPackage, homeFromArgs, parseBootstrapArgs, parseRepoArg, pinnedRefOf, resolvePinnedRef, sameRepo } from "../scripts/install/bootstrap.mjs";
 import { gitOriginUrl, gitPull, refuseOtherBranch, run, runNode } from "../scripts/install/env.mjs";
 import { scrubGitLocalEnv } from "../scripts/install/git-env.mjs";
 import { readJson } from "../scripts/install/json.mjs";
@@ -55,11 +55,19 @@ function update(dir, { url }, home, { namedRef, repoNamed }) {
   const origin = gitOriginUrl(dir);
   if (origin && !sameRepo(origin, url)) fail(`${dir} is a clone of ${origin}, not ${url}. Pass --dir <path> for a second clone.`);
   const ref = resolvePinnedRef(dir, home, { ignoreSaved: repoNamed && !namedRef });
-  if (namedRef) refuseOtherBranch(dir, namedRef);
+  refuseOtherBranchPin(dir, namedRef);
   console.log(`Updating ${dir}${origin ? ` from ${origin}` : ""}`);
   gitPull(dir, ref);
   // --repo without a ref asks for the default branch: the saved pin goes once the update worked.
   if (repoNamed && !namedRef) clearSavedPinnedRef(answersFile(home), dir);
+}
+
+// A ref typed in --repo, else the one package.json pins, is never switched to for the user. The
+// saved pin is not asked for: it only records where the clone was, and a clone moved on drops it.
+function refuseOtherBranchPin(dir, namedRef) {
+  if (namedRef) return refuseOtherBranch(dir, namedRef);
+  const packagePin = pinnedRefOf(dir);
+  if (packagePin) refuseOtherBranch(dir, packagePin, "package.json pins");
 }
 
 // A `#ref` in package.json is a branch or tag, honoured on this first clone. An empty
