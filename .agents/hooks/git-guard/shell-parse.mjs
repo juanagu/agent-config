@@ -42,6 +42,20 @@ function heredocEnd(command, from, delimiter, indented) {
   return found ? found.index + found[0].length : command.length;
 }
 
+const ANSI_C = "$'";
+const HERE_STRING = /^@(['"])[ \t]*\r?\n/;
+
+// Where a PowerShell here-string opening at `from` (`@'`, `@"` and a line break) ends: after the closing
+// `'@` or `"@` that starts a line, or the command's end when it never closes. Returns -1 when none opens.
+function hereStringEnd(command, from) {
+  const opener = command.slice(from).match(HERE_STRING);
+  if (!opener) return -1;
+  const closing = new RegExp(`\\n${opener[1]}@`, "g");
+  closing.lastIndex = from + opener[0].length - 1;
+  const found = closing.exec(command);
+  return found ? found.index + found[0].length : command.length;
+}
+
 // Splits on shell separators outside quotes, and skips heredoc bodies (a commit message is not a command).
 // A continuation is joined here, where quotes, escapes and heredoc bodies are known: not inside single
 // quotes or a heredoc body, and not after an escaped backslash.
@@ -51,24 +65,37 @@ export function splitSegments(command, shell = "bash") {
   // The segment with every `<` inside quotes blanked, so only a heredoc opener the shell sees is found.
   let unquoted = "";
   let quote = null;
+  // Where the last unescaped `$` sat, so `$'` opens an ANSI-C string only when its `$` is the shell's.
+  let dollarAt = -2;
   let i = 0;
+  const powershell = shell === "powershell";
   while (i < command.length) {
     const ch = command[i];
-    const skipped = quote === "'" ? 0 : continuation(command, i, shell);
+    const literal = quote === "'" || (quote === ANSI_C && powershell);
+    const skipped = literal ? 0 : continuation(command, i, shell);
+    const hereEnd = powershell && !quote && ch === "@" ? hereStringEnd(command, i) : -1;
     if (skipped) {
-      if (shell === "powershell") current += " ";
+      if (powershell) current += " ";
       i += skipped;
-    } else if (ch === "\\" && shell !== "powershell" && quote !== "'" && i + 1 < command.length) {
+    } else if (hereEnd >= 0) {
+      current += command.slice(i, hereEnd);
+      unquoted += " ";
+      i = hereEnd;
+    } else if (ch === "`" && powershell && quote !== "'" && i + 1 < command.length) {
+      current += ch + command[i + 1];
+      unquoted += ch + (command[i + 1] === "<" ? " " : command[i + 1]);
+      i += 2;
+    } else if (ch === "\\" && !powershell && quote !== "'" && i + 1 < command.length) {
       current += ch + command[i + 1];
       unquoted += ch + (command[i + 1] === "<" ? " " : command[i + 1]);
       i += 2;
     } else if (quote) {
-      if (ch === quote) quote = null;
+      if (ch === (quote === ANSI_C ? "'" : quote)) quote = null;
       current += ch;
       unquoted += ch === "<" ? " " : ch;
       i++;
     } else if (ch === '"' || ch === "'") {
-      quote = ch;
+      quote = ch === "'" && !powershell && dollarAt === i - 1 ? ANSI_C : ch;
       current += ch;
       unquoted += ch;
       i++;
@@ -84,6 +111,7 @@ export function splitSegments(command, shell = "bash") {
       unquoted = "";
       i += command.startsWith("&&", i) || command.startsWith("||", i) ? 2 : 1;
     } else {
+      if (ch === "$") dollarAt = i;
       current += ch;
       unquoted += ch;
       i++;
@@ -93,10 +121,35 @@ export function splitSegments(command, shell = "bash") {
   return segments.map((s) => s.trim()).filter(Boolean);
 }
 
+// Splits a segment into words as the shell would: whitespace separates outside quotes, and a quote pair
+// anywhere in a word is removed (`m''ain` is `main`). A quote with no partner stays, so the word still
+// holds it; backslashes and backticks stay too, since a Windows path needs them (see holdsEscape).
 export function tokens(segment) {
-  const matches = segment.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
-  return matches.map((t) => t.replace(/^["']|["']$/g, ""));
+  const words = [];
+  let word = null;
+  let i = 0;
+  while (i < segment.length) {
+    const ch = segment[i];
+    const close = ch === '"' || ch === "'" ? segment.indexOf(ch, i + 1) : -1;
+    if (close >= 0) {
+      word = (word ?? "") + segment.slice(i + 1, close);
+      i = close + 1;
+    } else if (/\s/.test(ch)) {
+      if (word !== null) words.push(word);
+      word = null;
+      i++;
+    } else {
+      word = (word ?? "") + ch;
+      i++;
+    }
+  }
+  if (word !== null) words.push(word);
+  return words;
 }
+
+// A word that still holds a quote, backslash or backtick after tokens() could be anything once the shell
+// reads it (`ma\in`), so a branch argument like that is read as trunk.
+export const holdsEscape = (word) => /["'\\`]/.test(word);
 
 // Index of the program after an `rtk` prefix and VAR=value assignments.
 export function skipPrefix(toks) {

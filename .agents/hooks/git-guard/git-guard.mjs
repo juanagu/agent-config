@@ -48,6 +48,7 @@ import {
   splitSegments,
   toNativePath,
   tokens,
+  holdsEscape,
 } from "./shell-parse.mjs";
 
 const WRITES_COMMITS = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am"]);
@@ -174,7 +175,9 @@ const deletesBy = (ref, trunk) => ref.replace(/^\+/, "").startsWith(":") && land
 function pushReason(rest, onTrunk, trunk, upstream, isTrunkOpen) {
   const refs = positionals(rest);
   // `HEAD~1:feat/x` lands on feat/x; only a refspec without a destination lands where HEAD is.
-  const named = refs.some((a) => landsOn(a, trunk) || (!a.includes(":") && isHead(a.replace(/^\+/, "")) && onTrunk));
+  // After the remote, a ref that still holds a quote or escape could name anything: read as trunk.
+  const unreadable = refs.slice(1).some((a) => holdsEscape(destinationOf(a)));
+  const named = unreadable || refs.some((a) => landsOn(a, trunk) || (!a.includes(":") && isHead(a.replace(/^\+/, "")) && onTrunk));
   const deleting = `Deleting the remote ${trunk} isn't allowed.`;
   if (rest.includes("--delete") || rest.includes("-d")) return named ? deleting : null;
   if (refs.some((a) => deletesBy(a, trunk))) return deleting;
