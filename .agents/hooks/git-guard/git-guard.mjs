@@ -40,7 +40,7 @@ import { unreadableLineReason } from "./fail-closed.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
 import { pathKey } from "./path-key.mjs";
 import { pushPositionals } from "./push-args.mjs";
-import { segmentSubstitutions } from "./substitutions.mjs";
+import { heredocSubstitutions, segmentSubstitutions } from "./substitutions.mjs";
 import {
   hasShortFlag,
   foldContinuations,
@@ -386,7 +386,7 @@ function checkOrRefuse(command, cwd, shell) {
   try {
     return checkAs(command, cwd, shell);
   } catch {
-    return unreadableLineReason(command, readConfig());
+    return unreadableLineReason(command, readConfig);
   }
 }
 
@@ -414,6 +414,10 @@ function checkAs(command, cwd, shell) {
 // The git rules over one command line. What a double-quoted string or here-string runs (`$( … )`, backticks)
 // is read as a command of its own, in a copy of the directory state, since a subshell's `cd` does not stay.
 function checkSegments(command, dirs, shell, state) {
+  for (const inner of heredocSubstitutions(command, shell)) {
+    const reason = checkSegments(inner, newDirectoryState(dirs.current), shell, state);
+    if (reason) return reason;
+  }
   for (const segment of splitSegments(command, shell)) {
     for (const inner of segmentSubstitutions(segment, shell)) {
       const reason = checkSegments(inner, newDirectoryState(dirs.current), shell, state);

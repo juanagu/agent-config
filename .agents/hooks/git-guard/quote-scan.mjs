@@ -62,8 +62,11 @@ function bodyEnd(text, newline, { delimiter, indented }) {
   return text.length;
 }
 
+// A third element marks a range that is a backtick body: bash unescapes it before running it.
+const BACKTICK = "`";
+
 // The scanner's state while reading shell text up to the `)` that closes a substitution.
-const newState = (text, from, powershell, found) => ({ text, start: from, j: from, powershell, found, mark: powershell ? "`" : "\\", heredocs: [], cases: [], depth: 1, closedAt: -1 });
+const newState = (text, from, powershell, found, heredocOnly) => ({ text, start: from, j: from, powershell, found, heredocOnly, mark: powershell ? "`" : "\\", heredocs: [], cases: [], depth: 1, closedAt: -1 });
 
 const skipEscape = (s) => s.text[s.j] === s.mark && ((s.j += 2), true);
 
@@ -83,8 +86,8 @@ function skipDouble(s) {
 
 function skipNested(s) {
   if (!s.text.startsWith("$(", s.j)) return false;
-  const end = scanSubstitution(s.text, s.j + 2, s.powershell, s.found);
-  s.found.push([s.j + 2, end]);
+  const end = scanSubstitution(s.text, s.j + 2, s.powershell);
+  if (!s.heredocOnly) s.found.push([s.j + 2, end]);
   s.j = end + 1;
   return true;
 }
@@ -92,7 +95,7 @@ function skipNested(s) {
 function skipBacktick(s) {
   if (s.powershell || s.text[s.j] !== "`") return false;
   const end = closingBacktick(s.text, s.j);
-  s.found.push([s.j + 1, end]);
+  if (!s.heredocOnly) s.found.push([s.j + 1, end, BACKTICK]);
   s.j = end + 1;
   return true;
 }
@@ -185,12 +188,13 @@ const STEPS = [skipEscape, skipSingle, skipDouble, skipNested, skipBacktick, ski
 
 // The index of the `)` that closes a substitution whose body starts at `from`, or the text's end when it
 // never closes (the caller then reads the rest of the text as the command: fail closed). The ranges of the
-// substitutions nested directly in it, outside any quote, are added to `found`.
-function scanSubstitution(text, from, powershell, found = []) {
+// substitutions in the heredoc bodies it holds are added to `found`; the ones nested in it are not, since
+// reading its text again finds them. With `heredocOnly`, only those heredoc bodies are.
+function scanSubstitution(text, from, powershell, found = [], heredocOnly = false) {
   if (nesting >= MAX_DEPTH) throw new NestingTooDeep();
   nesting++;
   try {
-    const s = newState(text, from, powershell, found);
+    const s = newState(text, from, powershell, found, heredocOnly);
     while (s.j < text.length && s.closedAt < 0) {
       if (!STEPS.some((step) => step(s))) s.j++;
     }
@@ -201,17 +205,17 @@ function scanSubstitution(text, from, powershell, found = []) {
 }
 
 // The body range `[start, end)` of each `$( … )` and backtick pair in a segment outside any quote, those
-// in a double-quoted string excluded (scanDouble reads them): what a bare `echo $(git push)` runs.
-export function scanBare(text, powershell) {
+// in a double-quoted string excluded (scanDouble reads them): what a bare `echo $(git push)` runs. With `heredocOnly`, only the
+// ones in heredoc bodies the text holds outside any substitution (their segments never hold the body).
+export function scanBare(text, powershell, heredocOnly = false) {
   const found = [];
-  for (let from = 0; from < text.length; ) from = scanSubstitution(text, from, powershell, found) + 1;
+  for (let from = 0; from < text.length; ) from = scanSubstitution(text, from, powershell, found, heredocOnly) + 1;
   return found;
 }
 
 // Reads double-quoted text from `from`: where the closing quote is (-1 when there is none, or with
 // `terminated` false the text's end) and the body range `[start, end)` of each `$( … )` and, in bash,
-// backtick pair, including those nested bare inside another (the ones in a nested quote are found when that
-// body is read again). An escape mark (bash's backslash, PowerShell's backtick) takes the next character
+// backtick pair directly in it; those nested inside another are found when its body is read again. An escape mark (bash's backslash, PowerShell's backtick) takes the next character
 // whole, so an even run of them leaves a following `$(` live. A PowerShell `""` is one literal quote.
 export function scanDouble(text, from, powershell, terminated = true) {
   const mark = powershell ? "`" : "\\";
@@ -222,13 +226,12 @@ export function scanDouble(text, from, powershell, terminated = true) {
       if (!powershell || text[j + 1] !== '"') return { end: j, subs };
       j++;
     } else if (text.startsWith("$(", j)) {
-      const nested = [];
-      const end = scanSubstitution(text, j + 2, powershell, nested);
-      subs.push([j + 2, end], ...nested);
+      const end = scanSubstitution(text, j + 2, powershell);
+      subs.push([j + 2, end]);
       j = end;
     } else if (text[j] === "`" && !powershell) {
       const end = closingBacktick(text, j);
-      subs.push([j + 1, end]);
+      subs.push([j + 1, end, BACKTICK]);
       j = end;
     }
   }

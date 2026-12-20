@@ -12,12 +12,18 @@ export const UNREADABLE_LINE_REASON = "This command line nests too deeply, or is
 function declaredWords(config) {
   const environments = loadEnvironmentRules(config).flatMap((rule) => [...rule.names]);
   const scripts = loadDatabaseRules(config).flatMap((rule) => rule.scripts.map((script) => script.name));
-  return [...environments, ...scripts];
+  return [...environments, ...scripts].map((word) => word.toLowerCase());
 }
 
-// The reason to refuse a line the check failed on, or null when it names nothing guarded.
-export function unreadableLineReason(command, config) {
+// The reason to refuse a line the check failed on, or null when it names nothing guarded. `loadConfig` is
+// called here, inside the guard, because reading the config and its rules can be what failed: then only a
+// line that names git, gh or wrangler can be told apart, and it is refused.
+export function unreadableLineReason(command, loadConfig) {
   const text = command.toLowerCase();
-  const guarded = ALWAYS_GUARDED.test(text) || declaredWords(config).some((word) => text.includes(word));
-  return guarded ? UNREADABLE_LINE_REASON : null;
+  if (ALWAYS_GUARDED.test(text)) return UNREADABLE_LINE_REASON;
+  try {
+    return declaredWords(loadConfig()).some((word) => text.includes(word)) ? UNREADABLE_LINE_REASON : null;
+  } catch {
+    return null;
+  }
 }

@@ -9,6 +9,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { databaseReason, loadDatabaseRules } from "./databases.mjs";
 import { changesCloudflareEnv } from "./env-mentions.mjs";
+import { UNREADABLE_LINE_REASON, unreadableLineReason } from "./fail-closed.mjs";
 import { check } from "./git-guard.mjs";
 import { pushPositionals } from "./push-args.mjs";
 import { substitutionTexts } from "./substitutions.mjs";
@@ -81,7 +82,7 @@ describe("push flags that take a value", () => {
 });
 
 describe("CLOUDFLARE_ENV mentions", () => {
-  it("count unless they sit only in a message argument or a heredoc fed to a non-shell command", () => {
+  it("count unless they sit only in a message argument or a heredoc that is one", () => {
     assert.equal(changesCloudflareEnv('git commit -m "document CLOUDFLARE_ENV" && wrangler d1 execute DB --remote'), false);
     assert.equal(changesCloudflareEnv("git commit -F - <<EOF\nCLOUDFLARE_ENV=x\nEOF\nwrangler d1 list"), false);
     assert.equal(changesCloudflareEnv("echo 'unset CLOUDFLARE_ENV'; wrangler d1 list"), true);
@@ -181,7 +182,7 @@ describe("CLOUDFLARE_ENV changes in any syntax", () => {
     assert.equal(changesCloudflareEnv('gh pr create --title "CLOUDFLARE_ENV" --body "$(cat <<\'EOF\'\nset CLOUDFLARE_ENV=x in docs\nEOF\n)"'), false);
     assert.equal(changesCloudflareEnv('git commit -am "document CLOUDFLARE_ENV"'), false);
     assert.equal(changesCloudflareEnv('git commit -m "x $(export CLOUDFLARE_ENV=production)"'), true);
-    assert.equal(changesCloudflareEnv("cat <<EOF\nCLOUDFLARE_ENV=x\nEOF\nwrangler d1 list"), false);
+    assert.equal(changesCloudflareEnv("cat <<EOF\nCLOUDFLARE_ENV=x\nEOF\nwrangler d1 list"), true);
   });
 });
 
@@ -229,5 +230,65 @@ describe("round three: heredocs, depth, case words, bare substitutions", () => {
     assert.equal(changesCloudflareEnv('gh pr create --body "$((CLOUDFLARE_ENV=1))"; w'), true);
     assert.equal(changesCloudflareEnv('git commit -m "document CLOUDFLARE_ENV"; w'), false);
     assert.equal(changesCloudflareEnv("gh pr create --body \"$(cat <<'EOF'\n${CLOUDFLARE_ENV:=x} in docs\nEOF\n)\""), false);
+  });
+});
+
+describe("round four: reading nested text, fail-closed fallback, heredoc mentions", () => {
+  it("lists only the direct children of a substitution", () => {
+    assert.deepEqual(substitutionTexts("a $(b $(c)) d"), ["b $(c)"]);
+  });
+  it("reads a backtick nested in a backtick", () => {
+    blocked("echo `echo \\`git push --force origin main\\``");
+    blocked("echo `echo \\$(git push --force origin main)`");
+    allowed("echo `echo \\`date\\``");
+  });
+  it("reads substitutions in a top-level heredoc with an unquoted delimiter", () => {
+    blocked("cat <<EOF\n$(git push --force origin main)\nEOF");
+    blocked("cat <<EOF\n`git push --force origin main`\nEOF");
+    blocked("cat <<EOF\nhello\nEOF\ngit push --force origin main");
+    allowed("cat <<'EOF'\n$(git push --force origin main)\nEOF");
+    allowed("cat <<EOF\n$(date)\nEOF");
+    allowed("git commit -F - <<'EOF'\nfix: $(git push --force origin main)\nEOF");
+  });
+  it("refuses a git line when the fail-closed fallback itself throws", () => {
+    const file = path.join(home, "broken-config.json");
+    writeFileSync(file, "{ not json");
+    const previous = process.env.GIT_GUARD_CONFIG;
+    process.env.GIT_GUARD_CONFIG = file;
+    try {
+      assert.equal(check("git status", repo, "bash"), UNREADABLE_LINE_REASON);
+      assert.equal(check("echo hi", repo, "bash"), null);
+    } finally {
+      if (previous === undefined) delete process.env.GIT_GUARD_CONFIG;
+      else process.env.GIT_GUARD_CONFIG = previous;
+    }
+    const broken = () => {
+      throw new Error("unreadable config");
+    };
+    assert.equal(unreadableLineReason("git push origin main", broken), UNREADABLE_LINE_REASON);
+    assert.equal(unreadableLineReason("echo hi", broken), null);
+  });
+  it("matches a declared word whatever its case, for a line that names no git or gh", () => {
+    const config = { protectedDatabases: [{ provider: "cloudflare-d1", names: ["Acme-Prod"], binding: "DB", environments: ["production"], scripts: ["Db-Reset"] }] };
+    assert.equal(unreadableLineReason("npm run db-reset", () => config), UNREADABLE_LINE_REASON);
+    assert.equal(unreadableLineReason("echo hi", () => config), null);
+  });
+  it("counts a CLOUDFLARE_ENV mention in a heredoc fed to a loop, but not in a message", () => {
+    assert.equal(changesCloudflareEnv("while IFS= read -r l; do export \"$l\"; done <<EOF\nCLOUDFLARE_ENV=production\nEOF\nw"), true);
+    assert.equal(changesCloudflareEnv("cat <<EOF\nCLOUDFLARE_ENV=production\nEOF\nw"), true);
+    assert.equal(changesCloudflareEnv("gh pr create --body-file - <<'EOF'\nCLOUDFLARE_ENV docs\nEOF\nw"), false);
+    assert.equal(changesCloudflareEnv("git commit -F - <<EOF\nCLOUDFLARE_ENV=x\nEOF\nw"), false);
+    assert.equal(changesCloudflareEnv("git commit -m \"$(cat <<'EOF'\nCLOUDFLARE_ENV=x\nEOF\n)\"; w"), false);
+  });
+});
+
+describe("round four: nesting cost", () => {
+  const wrap = (levels, inner) => "$(echo ".repeat(levels) + inner + ")".repeat(levels);
+  it("reads 30 levels of substitutions in linear time", () => {
+    const line = wrap(30, "$(git push --force origin main)");
+    const started = Date.now();
+    blocked(line);
+    blocked(`echo "${line}"`);
+    assert.ok(Date.now() - started < 1000, "30 levels must be refused in under a second");
   });
 });
