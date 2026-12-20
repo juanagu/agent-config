@@ -2,9 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
+import { offerCodegraph, offerRtk } from "../scripts/install/global.mjs";
+import { removeLink } from "../scripts/install/link.mjs";
 import { samePath } from "../scripts/install/paths.mjs";
 import { FIXTURE_FILES, FIXTURE_SKILLS, freshDir, makeFixtureClone } from "./support/fixture-clone.mjs";
 
@@ -866,6 +868,75 @@ test("samePath treats a trailing slash, and on Windows a case difference, as the
   const result = install(clone, ["--global", "--home", `${home}${sep}`, "--tool", "claude", "--no-optional"]);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /--home is set: skipped the third-party skills/);
+});
+
+test("samePath sees through a symlink, and compares a path that does not exist by its spelling", (t) => {
+  const real = realpathSync(freshDir(t));
+  const link = join(freshDir(t), "home-link");
+  symlinkSync(real, link, "junction");
+  assert.ok(samePath(link, real));
+  assert.ok(samePath(`${link}${sep}`, real));
+  assert.ok(!samePath(link, join(real, "elsewhere")));
+  assert.ok(samePath(join(real, "missing"), `${join(real, "missing")}${sep}`));
+  assert.ok(!samePath(join(real, "missing"), join(real, "other")));
+});
+
+test("a --home that reaches the real home through a symlink is the real home, so the skills are not skipped", (t) => {
+  const clone = makeFixtureClone(t);
+  const real = realpathSync(freshDir(t));
+  const link = join(freshDir(t), "home-link");
+  symlinkSync(real, link, "junction");
+  const env = { ...withStubOnPath(t, "npx"), HOME: real, USERPROFILE: real };
+  const result = install(clone, ["--global", "--home", link, "--tool", "claude", "--no-optional", "--no-context7"], env);
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /--home is set: skipped the third-party skills/);
+});
+
+test("removeLink removes a symlink to a directory, and nothing it points at", (t) => {
+  const target = freshDir(t);
+  writeFileSync(join(target, "kept.md"), "x");
+  const link = join(freshDir(t), "agents");
+  symlinkSync(target, link, "junction");
+  removeLink(link);
+  assert.equal(lstatOrNull(link), null);
+  assert.deepEqual(readdirSync(target), ["kept.md"]);
+});
+
+test("a null attribution counts as absent, so it is offered and filled in", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  mkdirSync(join(home, ".claude"));
+  writeJson(join(home, ".claude", "settings.json"), { attribution: null });
+  assert.equal(claudeHome(clone, home, "--no-optional").status, 0);
+  assert.deepEqual(readJson(join(home, ".claude", "settings.json")).attribution, ATTRIBUTION_OFF);
+});
+
+test("the git identity warning is the last thing a run prints, after the closing line", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const log = join(freshDir(t), "out.log");
+  const fd = openSync(log, "w");
+  let status;
+  try {
+    ({ status } = spawnSync(process.execPath, [join(clone, "scripts", "install.mjs"), "--global", "--home", home, "--skip-skills", "--tool", "claude", "--no-optional"], { stdio: ["ignore", fd, fd] }));
+  } finally {
+    closeSync(fd);
+  }
+  assert.equal(status, 0);
+  const output = readFileSync(log, "utf8");
+  assert.ok(output.indexOf("Start a new session") < output.indexOf("git has no global user.email"), output);
+});
+
+test("a decided --rtk or --codegraph never probes PATH; an undecided one does", async () => {
+  const probed = [];
+  const probe = (name) => (probed.push(name), true);
+  const prompter = { decide: (_key, value) => value, confirm: async (_key, _question, fallback) => fallback };
+  await offerRtk({}, prompter, { rtk: false, yes: false }, probe);
+  await offerCodegraph({}, prompter, { codegraph: false }, probe);
+  assert.deepEqual(probed, []);
+  await offerCodegraph({}, prompter, { codegraph: null }, probe);
+  await offerRtk({}, prompter, { rtk: null, yes: false }, probe);
+  assert.deepEqual(probed, ["codegraph", "rtk"]);
 });
 
 // ---- the weekly dependency-audit nudge ----

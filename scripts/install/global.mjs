@@ -74,20 +74,20 @@ async function installRegistration(tool, repoDir, target, linker, hooks, prompte
   const guarded = settings.registerGuard(hooks.files.get(hooks.guardFile), registration);
   const next = new Map(hooks.files).set(hooks.guardFile, guarded.value);
   const changed = new Set(guarded.changed ? [hooks.guardFile] : []);
-  const ownedBy = new Map();
+  const registeredIn = new Map();
   for (const item of nudge.NUDGES) {
     const file = hooks.nudgeFiles.get(item.id);
     if (await applyNudge(item, tool, repoDir, next.get(file), prompter, flags)) changed.add(file);
-    ownedBy.set(file, item);
+    registeredIn.set(file, [...(registeredIn.get(file) ?? []), item]);
   }
-  for (const file of changed) writeHookFile(file, next.get(file), tool, ownedBy.get(file));
+  for (const file of changed) writeHookFile(file, next.get(file), tool, registeredIn.get(file) ?? []);
 }
 
 // A nudge's own file (Copilot's) is deleted once taking the nudge out leaves nothing else in it;
-// hooks the user added there keep it. `item` is the nudge a file belongs to, if any.
-function writeHookFile(file, value, tool, item) {
+// hooks the user added there keep it. `items` are the nudges registered in the file.
+function writeHookFile(file, value, tool, items) {
   const existed = existsSync(file);
-  if (item && nudge.nudgeTarget(item, tool).ownFile && nudge.onlySeedKeys(value, item, tool)) {
+  if (items.length && nudge.isEmptyOwnFile(value, items, tool)) {
     if (existed) rmSync(file);
     if (existed) console.log(`Removed ${file}.`);
     return;
@@ -144,28 +144,42 @@ async function offerAttribution(current, prompter) {
 }
 
 // A hook for a binary that is missing fails on every shell call, so --yes adds it only
-// when rtk is there, and an explicit yes gets a warning.
-async function offerRtk(current, prompter, flags) {
+// when rtk is there, and an explicit yes gets a warning. PATH is probed only when an answer or
+// the warning needs it.
+export async function offerRtk(current, prompter, flags, isInstalled = hasCommand) {
   if (settings.hasHook(current, settings.RTK_NEEDLE)) return false;
-  const installed = hasCommand("rtk");
+  const installed = once(() => isInstalled("rtk"));
   let add;
   if (flags.rtk !== null) add = prompter.decide("rtk", flags.rtk);
-  else if (flags.yes) add = installed;
-  else add = await prompter.confirm("rtk", `Add the rtk hook, which compresses shell output (rtk is ${installed ? "" : "not "}on PATH, ${RTK_URL})?`, installed);
+  else if (flags.yes) add = installed();
+  else add = await prompter.confirm("rtk", `Add the rtk hook, which compresses shell output (rtk is ${installed() ? "" : "not "}on PATH, ${RTK_URL})?`, installed());
   if (!add) return false;
-  if (!installed) console.log(`rtk is not on PATH: its hook fails on every shell call until it is installed (${RTK_URL}).`);
+  if (!installed()) console.log(`rtk is not on PATH: its hook fails on every shell call until it is installed (${RTK_URL}).`);
   settings.addHook(current, settings.RTK_MATCHER, settings.RTK_COMMAND);
   return true;
 }
 
-async function offerCodegraph(current, prompter, flags) {
+export async function offerCodegraph(current, prompter, flags, isInstalled = hasCommand) {
   if (settings.hasAllowRule(current, settings.CODEGRAPH_RULE)) return false;
-  const installed = hasCommand("codegraph");
-  const note = installed ? "codegraph is on PATH" : "codegraph is not on PATH; the rule is harmless until it is";
-  const add = flags.codegraph !== null ? prompter.decide("codegraph", flags.codegraph) : await prompter.confirm("codegraph", `Allow the CodeGraph MCP tools without a prompt (${note})?`, installed);
+  let add;
+  if (flags.codegraph !== null) add = prompter.decide("codegraph", flags.codegraph);
+  else {
+    const installed = isInstalled("codegraph");
+    const note = installed ? "codegraph is on PATH" : "codegraph is not on PATH; the rule is harmless until it is";
+    add = await prompter.confirm("codegraph", `Allow the CodeGraph MCP tools without a prompt (${note})?`, installed);
+  }
   if (!add) return false;
   settings.addAllowRule(current, settings.CODEGRAPH_RULE);
   return true;
+}
+
+function once(compute) {
+  let value;
+  let done = false;
+  return () => {
+    if (!done) [value, done] = [compute(), true];
+    return value;
+  };
 }
 
 // Context7 serves the library docs the standards send an agent to. One answer covers the server
