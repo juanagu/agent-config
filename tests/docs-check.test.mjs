@@ -124,6 +124,25 @@ test("with no base known every error fails, as before", () =>
     assert.match(result.stderr, /ERROR docs\/old\.md/);
   }, ""));
 
+test("a branch that changes the checker owns every fault, though it touched no doc", () => {
+  const flow = diagram("API", [{ path: "src/a.cs", line: 1 }]);
+  withRepo({ "docs/flow.json": flow, "docs/flow.png": stamped(flow), "src/a.cs": "1" }, (dir) => {
+    const script = readFileSync(join(dir, "scripts", "docs-check.mjs"), "utf8");
+    commit(dir, { "scripts/docs-check.mjs": script.replace('"explanation"]', '"explanation", "meta"]') });
+    const result = run(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /ERROR docs\/flow\.png was not made from this version of flow\.json/);
+  });
+});
+
+test("a branch that changes .gitattributes owns every fault too", () => {
+  const flow = diagram("API", [{ path: "src/a.cs", line: 1 }]);
+  withRepo({ "docs/flow.json": flow, "docs/flow.png": stamped(diagram("Other", [])), "src/a.cs": "1" }, (dir) => {
+    commit(dir, { ".gitattributes": "*.png -text\n" });
+    assert.match(run(dir).stderr, /ERROR docs\/flow\.png/);
+  });
+});
+
 test("a code: value that isn't a list warns, and one outside the docs is a site's own field", () =>
   withRepo({ "docs/a.md": "---\ncode: [src/a.cs]\n---\n# A\n", "src/content/promo.md": "---\ncode: SAVE10\n---\nPromo\n" }, (dir) => {
     const result = run(dir);
