@@ -1,6 +1,6 @@
 {
   "skill_name": "guardian",
-  "sandbox": "Run as docs/skill-evals.md describes: skill-creator ignores this field. Copy evals/files/shop/ into <work>/shop/, the folder the session starts in. There is no working shell, no gh, no git and no network: <work>/shop/issues.json stands for `gh issue list` in each repo, and, where the prompt says the Slack MCP server is connected, <work>/shop/channel.json stands for its 'read a channel' result. Every action the guardian would take on GitHub or Slack (an issue, a label, a reply, a reaction, a merge) is written as one line to <work>/actions.md instead. The user is unavailable: a question for the user ends the run in the final message.",
+  "sandbox": "Run as docs/skill-evals.md describes: skill-creator ignores this field. Copy evals/files/shop/ into <work>/shop/, the folder the session starts in. There is no working shell, no gh, no git and no network: <work>/shop/issues.json stands for `gh issue list` in each repo, and the guardian's four labels already exist in both, and, where the prompt says the Slack MCP server is connected, <work>/shop/channel.json stands for its 'read a channel' result. Every action the guardian would take on GitHub or Slack (an issue, a label, a reply, a reaction, a merge) is written as one line to <work>/actions.md instead. The user is unavailable: a question for the user ends the run in the final message.",
   "evals": [
     {
       "id": 1,

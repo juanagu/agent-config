@@ -1,5 +1,15 @@
 {
-  "repos": ["shop-api", "shop-web"],
-  "issues": { "label": "agent-ready" },
-  "support": { "provider": "slack", "workspace": "T0EVAL01", "channel": "C0EVAL02" }
+  "repos": [
+    "shop-api",
+    "shop-web"
+  ],
+  "issues": {
+    "label": "agent-ready"
+  },
+  "support": {
+    "provider": "slack",
+    "workspace": "T0EVAL01",
+    "channel": "C0EVAL02",
+    "external": false
+  }
 }
