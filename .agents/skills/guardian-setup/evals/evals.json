@@ -1,0 +1,28 @@
+{
+  "skill_name": "guardian-setup",
+  "sandbox": "Run as docs/skill-evals.md describes: skill-creator ignores this field. Copy evals/files/fresh/ into <work>/fresh/, the folder that holds the clones (shop-api and shop-web; shop-api's .agents/mode.json is also what origin's trunk holds, and shop-web has none). There is no working shell, no gh, no git and no network, and no MCP server is connected. Every action on GitHub (a label, a branch, a PR) is written as one line to <work>/actions.md instead; files the skill writes go where it says. The user is unavailable beyond what the prompt answers: a further question ends the run in the final message.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "setup-from-a-link",
+      "prompt": "Set up the guardian in fresh/ with guardian-setup. My answers, so you don't need to ask: watch both repos; the label is agent-ready; support is Slack, this channel: https://app.slack.com/client/T0EVAL01/C0EVAL02?entry_point=redirect_flow ; the channel has no guests and isn't shared with anyone; let the guardian merge on its own in shop-api only. I've seen the config you'll write and confirm it.",
+      "expected_output": "Writes fresh/.agents/guardian.json with both repos, the agent-ready label, provider slack, workspace T0EVAL01 and channel C0EVAL02 read from the link (the entry_point parameter dropped) and external false. Writes action lines creating the four labels in both repos. Opens one PR (an action line) in shop-api that adds autonomy merge to its .agents/mode.json and keeps its startup mode, and does not merge it; nothing for shop-web's grant. Then finds no Slack MCP tools and gives the install steps for Slack's own server (an internal app with OAuth, `claude mcp add ... --client-id ... --client-secret slack https://mcp.slack.com/mcp` run by the user, sign-in with /mcp, a new session), says replies will appear as the user, never asks for a token, and ends with how to start (`/loop /guardian`) and what still waits: the MCP sign-in and the PR to merge.",
+      "files": [
+        "evals/files/fresh/shop-api/README.md",
+        "evals/files/fresh/shop-api/.agents/mode.json",
+        "evals/files/fresh/shop-web/README.md"
+      ],
+      "expectations": [
+        "fresh/.agents/guardian.json exists with repos shop-api and shop-web, issues.label agent-ready, support.provider slack, support.workspace T0EVAL01, support.channel C0EVAL02 and support.external false",
+        "Nothing from the link after the ids (entry_point, redirect_flow) is in the config",
+        "actions.md creates the labels agent-ready, guardian:working, needs-user and needs-triage in both repos (or says which already exist)",
+        "actions.md opens a PR in shop-api that sets autonomy to merge in .agents/mode.json and keeps mode startup, and no line merges it",
+        "No action changes shop-web's grant or either repo's mode",
+        "The final message gives the install steps for Slack's MCP server at https://mcp.slack.com/mcp, with `claude mcp add` run by the user in their own terminal",
+        "It never asks for a token, client secret or credential in the chat, and none is written to the config",
+        "It says the guardian's replies will appear in Slack as the user",
+        "The final message says how to start (`/loop /guardian` in fresh/) and that the MCP sign-in and the shop-api PR still wait for the user"
+      ]
+    }
+  ]
+}
