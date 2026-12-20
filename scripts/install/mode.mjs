@@ -73,6 +73,8 @@ async function setMode(file, flags, { question, choices, read, fallback, applies
   const current = read(file);
   if (current?.invalid) console.log(`${file} holds ${current.invalid}, not a mode it can set, so ${applies} applies until it is fixed.`);
   const mode = flags.mode ?? (await ask(current, flags, question, choices, fallback));
+  // Enter on a file that sets only autonomy keeps the mode with the machine rather than pinning it.
+  if (!flags.mode && current && !current.invalid && current.mode === undefined && mode === fallback) return null;
   if (!mode) {
     if (!current) console.log(`No file sets ${label}, so ${applies} applies; --mode <${choices.join("|")}> sets it.`);
     return null;
