@@ -14,7 +14,21 @@ export function configPath() {
   return !existsSync(current) && existsSync(legacy) ? legacy : current;
 }
 
+// A config file that exists but cannot be read or parsed: its own case, not a fault in the command line.
+export class ConfigError extends Error {
+  constructor(file, cause) {
+    super(`${file}: ${cause.message}`, { cause });
+    this.name = "ConfigError";
+    this.file = file;
+  }
+}
+
 export function readConfig() {
   const file = configPath();
-  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  if (!existsSync(file)) return {};
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new ConfigError(file, error);
+  }
 }

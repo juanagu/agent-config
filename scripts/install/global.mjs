@@ -39,6 +39,7 @@ export async function installGlobal(tool, repoDir, home, prompter, flags) {
   if (droppedSkills.length) console.log(`Removed links to skills the clone no longer has: ${droppedSkills.join(", ")}`);
   if (swept.removed.length) console.log(`Removed broken skill links: ${swept.removed.join(", ")}`);
   if (agents.edited.length) console.log(`Left agents the clone no longer has, since you edited them, in ${target.agents.dir}: ${agents.edited.join(", ")}. Remove them if you no longer need them.`);
+  if (agents.unattributed.length) console.log(`Copies with no recorded clone, left in place, in ${target.agents.dir}: ${agents.unattributed.join(", ")}. Delete them by hand if no clone you use still has them.`);
   for (const [dir, names] of [[target.skillsDir, swept.left], [target.agents.dir, agents.left]]) {
     if (names.length) console.log(`Left broken links the installer has no record of, in ${dir}: ${names.join(", ")}. Remove them if you no longer need them.`);
   }

@@ -169,22 +169,27 @@ function vhdxLines(deps, df) {
   return lines;
 }
 
+const imageDriveLine = (folder, deps) => {
+  const label = `Free space on ${folder} (holds the disk image)`;
+  try {
+    return `${label}: ${formatGb(freeBytes(folder, deps.statfs))}`;
+  } catch {
+    return `${label}: unknown, the folder cannot be read.`;
+  }
+};
+
 // The drive holding a disk image moved off the home drive is the one that fills up.
 function imageDriveLines(deps) {
   if (deps.platform === "win32") {
     // win32 paths on purpose: drive letters are only a root there, whatever runs this.
     const root = (path) => win32.parse(path).root.toLowerCase();
     const folder = existingDisks(deps).map((path) => win32.dirname(path)).find((dir) => root(dir) !== root(deps.home));
-    return folder ? [`Free space on ${win32.parse(folder).root} (holds the disk image): ${formatGb(freeBytes(folder, deps.statfs))}`] : [];
+    return folder ? [imageDriveLine(win32.parse(folder).root, deps)] : [];
   }
   // macOS and Linux: a folder outside the home directory is another volume.
   const folder = configuredDiskDir(deps.env, deps.home, deps.readText, deps.platform);
   if (!folder || !isAbsolute(folder) || folder === deps.home || folder.startsWith(join(deps.home, sep))) return [];
-  try {
-    return [`Free space on ${folder} (holds the disk image): ${formatGb(freeBytes(folder, deps.statfs))}`];
-  } catch {
-    return [`Free space on ${folder} (holds the disk image): unknown, the folder cannot be read.`];
-  }
+  return [imageDriveLine(folder, deps)];
 }
 
 export function report(deps) {
@@ -239,11 +244,13 @@ export function prune(deps, olderThan = DEFAULT_OLDER_THAN, force = false) {
   const before = homeFree(deps);
   const lines = [`Free space before: ${formatGb(before)}`];
   let succeeded = 0;
+  let timedOut = false;
   let freedAny = false;
   let amountsKnown = 0;
   for (const args of pruneSteps(olderThan)) {
     const result = deps.docker(args, PRUNE_TIMEOUT_MS);
     if (result.ok) succeeded += 1;
+    if (result.timedOut) timedOut = true;
     const tail = result.ok ? result.stdout.trim().split(/\r?\n/).pop() : failureReason(result, PRUNE_TIMEOUT_MS);
     lines.push(`docker ${args.join(" ")}: ${result.ok ? "ok" : "FAILED"}${tail ? ` (${tail})` : ""}`);
     const freed = result.ok ? reclaimedBytes(result.stdout) : null;
@@ -253,13 +260,15 @@ export function prune(deps, olderThan = DEFAULT_OLDER_THAN, force = false) {
   // Recorded only after the last step, so a run cut off by the shell's timeout starts no cooldown and runs again
   // (each step removes only what is still old and unused); a run that freed nothing is not recorded either, or it
   // would block the retry with a shorter --older-than. An unreadable amount is unknown, not zero: if no step's
-  // amount could be read, record anyway, or the cooldown is lost for good.
-  const recorded = succeeded > 0 && (freedAny || amountsKnown === 0) && recordPrune(deps);
+  // amount could be read, record anyway, or the cooldown is lost for good. A step that timed out did not finish
+  // (often `builder prune`, which holds the most space), so the run is not recorded and the retry is not blocked.
+  const recorded = succeeded > 0 && !timedOut && (freedAny || amountsKnown === 0) && recordPrune(deps);
   if (!succeeded) {
     lines.push("Every prune step failed: nothing was recorded and no trim ran.");
     return { ok: false, text: lines.join("\n") };
   }
-  if (!recorded) lines.push("Nothing was freed, so this run was not recorded: a shorter --older-than may still free space.");
+  if (timedOut) lines.push("A step timed out, so this run was not recorded: run prune again to finish it.");
+  else if (!recorded) lines.push("Nothing was freed, so this run was not recorded: a shorter --older-than may still free space.");
   if (deps.platform === "win32") lines.push(trim(deps).text);
   const after = homeFree(deps);
   const gained = deps.platform === "win32" ? "the drive gains only after `compact`" : `${formatGb(Math.max(0, after - before))} gained on the drive`;
@@ -341,7 +350,7 @@ export function main(argv, deps = realDeps()) {
   return compact(deps);
 }
 
-// Duplicated from .agents/hooks/session-answer.mjs: this skill folder is copied or linked on its own, so it cannot import from the hooks folder.
+// Duplicated from .agents/hooks/sibling-notice.mjs: this skill folder is copied or linked on its own, so it cannot import from the hooks folder.
 function invokedDirectly() {
   if (!process.argv[1]) return false;
   try {

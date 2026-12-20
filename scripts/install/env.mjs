@@ -98,14 +98,14 @@ function refuseToOrphan(repoDir, pinnedRef) {
 }
 
 // A clone on another branch than the one a ref names is the user's to move: it may hold work.
-export function refuseOtherBranch(repoDir, ref) {
+export function refuseOtherBranch(repoDir, ref, source = "--repo names") {
   const current = git(repoDir, ["symbolic-ref", "--short", "-q", "HEAD"]);
   if (!ref || current.status !== 0) return;
   const branch = current.stdout.trim();
   fetchIfUnknown(repoDir, ref);
   const isBranch = isBranchRef(repoDir, ref);
   if (isBranch ? branch === ref : !isTagRef(repoDir, ref)) return;
-  throw new Error(`${repoDir} is on branch ${branch}, but --repo names ${ref}. It may hold your work, so it is not switched for you: run ${switchCommand(repoDir, ref)} and update again.`);
+  throw new Error(`${repoDir} is on branch ${branch}, but ${source} ${ref}. It may hold your work, so it is not switched for you: run ${switchCommand(repoDir, ref)} and update again.`);
 }
 
 // A tag or branch published since the last fetch matches nothing yet; fetching first keeps it from
@@ -156,6 +156,12 @@ function remoteDefaultBranch(repoDir) {
   const env = { ...cleanEnv(), GIT_TERMINAL_PROMPT: "0" };
   const result = spawnSync("git", ["-C", repoDir, "ls-remote", "--symref", "origin", "HEAD"], { encoding: "utf8", env, timeout: LS_REMOTE_TIMEOUT_MS });
   return result.status === 0 ? (result.stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD/m)?.[1] ?? null) : null;
+}
+
+// The branch HEAD is on, or null when it is detached (a clone pinned to a tag).
+export function currentBranch(repoDir) {
+  const result = git(repoDir, ["symbolic-ref", "--short", "-q", "HEAD"]);
+  return result.status === 0 ? result.stdout.trim() || null : null;
 }
 
 export function gitOriginUrl(repoDir) {

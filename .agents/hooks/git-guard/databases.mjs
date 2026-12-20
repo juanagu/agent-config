@@ -7,6 +7,7 @@
 import { CONFIG_HINT } from "./config.mjs";
 import { EXPANDED, UNKNOWN, argsFrom, lower, readArgs, scanCommandLine, unquote, viaRunner, wordCandidates } from "./call-scan.mjs";
 import { foldContinuations } from "./shell-parse.mjs";
+import { changesCloudflareEnv } from "./env-mentions.mjs";
 
 const PROVIDER = "cloudflare-d1";
 const WRANGLER = "wrangler";
@@ -38,6 +39,7 @@ const VALUE_FLAGS = new Set(["--command", "--file", "-f", "--persist-to", "--out
 const NO_DEFAULT_ENV = "default";
 const HAND_OFF = "If it is meant, ask the user to run it themselves.";
 
+const isExpansion = (w) => /^[$`]/.test(w);
 const isNonEmptyString = (v) => typeof v === "string" && v.trim() !== "";
 const strings = (list) => (Array.isArray(list) ? list.filter(isNonEmptyString) : []);
 
@@ -116,17 +118,29 @@ function reachesRemote(sub, flags, wild) {
 }
 
 // `CLOUDFLARE_ENV=x wrangler …` (also behind `env`, `npx`) selects the environment when no --env is given.
-function assignedEnvironments(raws, start) {
-  const given = raws.slice(0, start).map((raw) => raw.match(ENV_ASSIGNMENT)?.[1]).filter((v) => v !== undefined);
-  const value = lower(unquote(given.at(-1) ?? "")).trim();
+// Anything else on the line that names the variable (`unset`, `export`, `$env:`, `env -u`) makes the value
+// unknown. With no mention at all, wrangler reads the hook's own environment (`args.env ?? CLOUDFLARE_ENV`),
+// which `env -i` may have cleared, so the inherited value and `default` are both counted.
+const MENTIONS_ENV = /CLOUDFLARE_ENV/i;
+
+function assignedEnvironments(raws, start, processEnv, lineMentionsEnv) {
+  const prefix = raws.slice(0, start);
+  const given = prefix.map((raw) => raw.match(ENV_ASSIGNMENT)?.[1]).filter((v) => v !== undefined);
+  const touchedHere = prefix.some((raw) => MENTIONS_ENV.test(raw) && !ENV_ASSIGNMENT.test(raw));
+  if (touchedHere || (!given.length && lineMentionsEnv)) return [UNKNOWN];
+  if (!given.length) {
+    const inherited = lower(unquote(processEnv.CLOUDFLARE_ENV ?? "")).trim();
+    return inherited ? [inherited, NO_DEFAULT_ENV] : [];
+  }
+  const value = lower(unquote(given.at(-1))).trim();
   if (!value) return [];
   return [EXPANDED.test(value) ? UNKNOWN : value];
 }
 
-function wranglerReason(raws, start, rules) {
+function wranglerReason(raws, start, rules, processEnv, lineMentionsEnv) {
   const runner = viaRunner(raws, start);
   const read = readArgs(argsFrom(raws, start), ENV_FLAGS, runner);
-  const environments = read.environments.length ? read.environments : assignedEnvironments(raws, start);
+  const environments = read.environments.length ? read.environments : assignedEnvironments(raws, start, processEnv, lineMentionsEnv);
   // On a direct call a leading `--` is not a runner's: the flags after it are unread, so the environment
   // falls back to the default, but the words are still the call's.
   const { words, flags } = splitArgs(!runner && read.rest[0] === "--" ? read.rest.slice(1) : read.rest);
@@ -134,11 +148,14 @@ function wranglerReason(raws, start, rules) {
   if (at < 0) return null;
   const d1 = words.slice(at + 1);
   const sub = lower(d1[0] ?? "");
-  const [database, ...after] = d1.slice(TWO_WORD_COMMANDS.has(sub) ? 2 : 1);
-  // A word that is only an expansion (`$FLAGS`), before or after the database, could be `--remote`.
-  const wild = [...words.slice(0, at), ...after].some((w) => /^[$`]/.test(w));
+  const head = TWO_WORD_COMMANDS.has(sub) ? 2 : 1;
+  const [database, ...after] = d1.slice(head);
   const named = matchedDatabase(rules, d1.slice(1), environments);
+  // A word that is only an expansion (`$FLAGS`) could be `--remote`: before d1, after the database, or in the
+  // database slot itself when another word names the protected database (`execute $F acme-prod`).
   const expanded = database !== undefined && EXPANDED.test(database);
+  const slot = named ? d1.slice(1, head + 1) : expanded ? d1.slice(1, head) : [];
+  const wild = [...words.slice(0, at), ...after, ...slot].some(isExpansion);
   if (!named && !expanded) return null;
   if (!reachesRemote(sub, flags, wild)) return null;
   const target = named ? `${named}, a protected database (listed in ${CONFIG_HINT}),` : "a database the shell expands at run time, which may be protected,";
@@ -202,11 +219,12 @@ function mentionsCall(command, rules) {
 }
 
 // The reason to refuse a whole command line, or null.
-export function databaseReason(command, rules, shell = "bash") {
+export function databaseReason(command, rules, shell = "bash", processEnv = process.env) {
   if (!rules.length || !mentionsCall(foldContinuations(command, shell), rules)) return null;
+  const lineMentionsEnv = changesCloudflareEnv(foldContinuations(command, shell), shell);
   const calls = {
     find: (word) => callFor(rules, word),
-    reason: (raws, j, call) => (call.kind === WRANGLER ? wranglerReason(raws, j, rules) : scriptReason(raws, j, rules, call.manager)),
+    reason: (raws, j, call) => (call.kind === WRANGLER ? wranglerReason(raws, j, rules, processEnv, lineMentionsEnv) : scriptReason(raws, j, rules, call.manager)),
   };
   return scanCommandLine(command, calls, shell);
 }

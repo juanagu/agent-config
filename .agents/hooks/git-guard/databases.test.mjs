@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { databaseReason, loadDatabaseRules } from "./databases.mjs";
 
 const HOOK = path.join(import.meta.dirname, "git-guard.mjs");
 const ID = "11111111-2222-3333-4444-555555555555";
@@ -105,6 +106,57 @@ describe("wrangler d1 on a protected database's remote", () => {
     blocked('CLOUDFLARE_ENV="$E" wrangler d1 execute DB --remote --command x');
     allowed("CLOUDFLARE_ENV=staging wrangler d1 execute DB --remote --command x");
     allowed("CLOUDFLARE_ENV=production wrangler d1 execute DB --remote --env staging --command x");
+  });
+  it("reads an expanded word in the database slot as a possible --remote", () => {
+    blocked("F=--remote; wrangler d1 execute $F acme-prod --command x");
+    blocked("wrangler d1 execute $F DB --env production --command x");
+    blocked("wrangler d1 migrations $F acme-prod");
+    blocked("wrangler d1 migrations list $F acme-prod");
+    blocked("wrangler d1 time-travel info $F acme-prod");
+    blocked("wrangler d1 migrations $F $DB");
+    allowed("wrangler d1 migrations apply $DB --local");
+    allowed("wrangler d1 execute $F other-db --command x");
+    allowed("wrangler d1 execute $F DB --env staging --command x");
+    allowed("wrangler d1 execute $DB --local --command x");
+  });
+  it("falls back to the hook's own CLOUDFLARE_ENV before default", () => {
+    const withEnv = (value, command) => spawnSync(process.execPath, [HOOK, "--tool", "claude"], {
+      input: JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }),
+      encoding: "utf8",
+      env: { ...process.env, GIT_GUARD_HOME: home, GIT_GUARD_CONFIG: "", CLOUDFLARE_ENV: value },
+    }).status;
+    writeConfig({ protectedDatabases: [{ ...ENTRY, environments: ["production"] }] });
+    try {
+      assert.equal(withEnv("production", "wrangler d1 execute DB --remote --command x"), 2);
+      assert.equal(withEnv("staging", "wrangler d1 execute DB --remote --command x"), 0);
+      assert.equal(withEnv("production", "wrangler d1 execute DB --remote --env staging --command x"), 0);
+      assert.equal(withEnv("production", "CLOUDFLARE_ENV=staging wrangler d1 execute DB --remote --command x"), 0);
+      assert.equal(withEnv("", "wrangler d1 execute DB --remote --command x"), 0);
+    } finally {
+      writeConfig({ protectedDatabases: [ENTRY] });
+    }
+  });
+  it("reads the environment as unknown or default-or-inherited when the line may change CLOUDFLARE_ENV", () => {
+    const rulesFor = (environments) => loadDatabaseRules({ protectedDatabases: [{ ...ENTRY, environments }] });
+    const run = (command, rules, env, shellName = "bash") => databaseReason(command, rules, shellName, env);
+    const staging = { CLOUDFLARE_ENV: "staging" };
+    const onlyProduction = rulesFor(["production"]);
+    const onlyDefault = rulesFor(["default"]);
+    const d1 = "wrangler d1 execute DB --remote --command x";
+    assert.ok(run(`export CLOUDFLARE_ENV=production; ${d1}`, onlyProduction, staging));
+    assert.ok(run(`unset CLOUDFLARE_ENV; ${d1}`, onlyDefault, staging));
+    assert.ok(run(`env -u CLOUDFLARE_ENV ${d1}`, onlyDefault, staging));
+    assert.ok(run(`env -i ${d1}`, onlyDefault, staging));
+    assert.ok(run(`$env:CLOUDFLARE_ENV = "production"; ${d1}`, onlyProduction, staging, "powershell"));
+    assert.ok(run(d1, onlyDefault, staging));
+    assert.equal(run(d1, onlyProduction, staging), null);
+    assert.equal(run(`CLOUDFLARE_ENV=staging ${d1}`, onlyProduction, { CLOUDFLARE_ENV: "production" }), null);
+    assert.equal(run(`env -i ${d1}`, onlyProduction, staging), null);
+  });
+  it("takes an injected environment in place of process.env", () => {
+    const rules = loadDatabaseRules({ protectedDatabases: [{ ...ENTRY, environments: ["production"] }] });
+    assert.ok(databaseReason("wrangler d1 execute DB --remote", rules, "bash", { CLOUDFLARE_ENV: "production" }));
+    assert.equal(databaseReason("wrangler d1 execute DB --remote", rules, "bash", {}), null);
   });
   it("keeps --local=false local, as wrangler 4.176.0 runs a remote only for --remote or --preview", () => {
     allowed("wrangler d1 execute acme-prod --local=false --command x");
