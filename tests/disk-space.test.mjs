@@ -17,7 +17,9 @@ test("the settings store is under APPDATA, or the home's Roaming folder without 
 test("the configured disk image folder comes from the settings file, and anything unreadable means the default", () => {
   const read = (text) => () => text;
   assert.equal(configuredDiskDir({}, "/h", read(JSON.stringify({ CustomWslDistroDir: " D:\\Data " }))), "D:\\Data");
-  assert.equal(configuredDiskDir({}, "/h", read(JSON.stringify({ dataFolder: "E:\\D" }))), "E:\\D");
+  assert.equal(configuredDiskDir({}, "/h", read(JSON.stringify({ dataFolder: "E:\\D" })), "darwin"), "E:\\D");
+  assert.equal(configuredDiskDir({}, "/h", read(JSON.stringify({ dataFolder: "E:\\D" })), "linux"), "E:\\D");
+  assert.equal(configuredDiskDir({}, "/h", read(JSON.stringify({ dataFolder: "E:\\D" })), "win32"), null);
   for (const text of ["{}", "nope", JSON.stringify({ CustomWslDistroDir: "" }), JSON.stringify({ CustomWslDistroDir: 7 })]) {
     assert.equal(configuredDiskDir({}, "/h", read(text)), null, text);
   }

@@ -239,21 +239,22 @@ export function prune(deps, olderThan = DEFAULT_OLDER_THAN, force = false) {
   const before = homeFree(deps);
   const lines = [`Free space before: ${formatGb(before)}`];
   let succeeded = 0;
-  let recorded = false;
+  let freedAny = false;
   let amountsKnown = 0;
   for (const args of pruneSteps(olderThan)) {
     const result = deps.docker(args, PRUNE_TIMEOUT_MS);
     if (result.ok) succeeded += 1;
     const tail = result.ok ? result.stdout.trim().split(/\r?\n/).pop() : failureReason(result, PRUNE_TIMEOUT_MS);
     lines.push(`docker ${args.join(" ")}: ${result.ok ? "ok" : "FAILED"}${tail ? ` (${tail})` : ""}`);
-    // Recorded at the first step known to have freed something, so a run cut off by the shell's timeout still counts;
-    // a run that freed nothing is not recorded, or it would block the retry with a shorter --older-than.
     const freed = result.ok ? reclaimedBytes(result.stdout) : null;
     if (freed !== null) amountsKnown += 1;
-    if (freed > 0 && !recorded) recorded = recordPrune(deps);
+    if (freed > 0) freedAny = true;
   }
-  // An unreadable amount is unknown, not zero: if no step's amount could be read, record anyway, or the cooldown is lost for good.
-  if (succeeded && !recorded && amountsKnown === 0) recorded = recordPrune(deps);
+  // Recorded only after the last step, so a run cut off by the shell's timeout starts no cooldown and runs again
+  // (each step removes only what is still old and unused); a run that freed nothing is not recorded either, or it
+  // would block the retry with a shorter --older-than. An unreadable amount is unknown, not zero: if no step's
+  // amount could be read, record anyway, or the cooldown is lost for good.
+  const recorded = succeeded > 0 && (freedAny || amountsKnown === 0) && recordPrune(deps);
   if (!succeeded) {
     lines.push("Every prune step failed: nothing was recorded and no trim ran.");
     return { ok: false, text: lines.join("\n") };

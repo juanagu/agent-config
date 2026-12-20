@@ -277,8 +277,8 @@ test("a disk image moved with Docker Desktop's setting is found first, and the d
     const plain = fakeDeps({ settings: bad });
     assert.equal(vhdxCandidates(plain.env, plain.home, plain.readText).length, 3, String(bad));
   }
-  const lowercase = fakeDeps({ settings: JSON.stringify({ dataFolder: MOVED }) });
-  assert.equal(vhdxCandidates(lowercase.env, lowercase.home, lowercase.readText).length, 9);
+  const hyperV = fakeDeps({ settings: JSON.stringify({ dataFolder: MOVED }) });
+  assert.equal(vhdxCandidates(hyperV.env, hyperV.home, hyperV.readText).length, 3);
   assert.ok(compact(fakeDeps({ settings: movedSettings })).text.includes(join(MOVED, "disk", "docker_data.vhdx")));
 });
 
@@ -339,7 +339,7 @@ test("a buildx step that freed space records the run, an unreadable step beside 
   assert.equal(mixed.stamps.length, 0, "an unknown step beside known zeros proves nothing freed");
 });
 
-test("the stamp is written once, after the first step that freed something, before the later steps run", () => {
+test("the stamp is written once, after the last step has run", () => {
   const deps = fakeDeps();
   const order = [];
   const { docker, stamp } = deps;
@@ -347,7 +347,18 @@ test("the stamp is written once, after the first step that freed something, befo
   deps.stamp = () => (order.push("STAMP"), stamp());
   prune(deps);
   assert.equal(order.filter((entry) => entry === "STAMP").length, 1);
-  assert.equal(order.indexOf("STAMP"), order.findIndex((entry) => entry.startsWith("image prune -f")) + 1);
+  assert.equal(order.indexOf("STAMP"), order.findIndex((entry) => entry.startsWith("builder prune")) + 1);
+});
+
+test("a run cut off after a step freed space records nothing, so it can run again", () => {
+  const deps = fakeDeps();
+  const { docker } = deps;
+  deps.docker = (args, timeout) => {
+    if (args[0] === "builder") throw new Error("killed by the shell's timeout");
+    return docker(args, timeout);
+  };
+  assert.throws(() => prune(deps), /killed/);
+  assert.equal(deps.stamps.length, 0);
 });
 
 test("--older-than accepts both forms, --force is a flag, anything else is a usage error", () => {
