@@ -7,6 +7,7 @@
 import { CONFIG_HINT } from "./config.mjs";
 import { EXPANDED, UNKNOWN, argsFrom, lower, readArgs, scanCommandLine, unquote, viaRunner, wordCandidates } from "./call-scan.mjs";
 import { foldContinuations } from "./shell-parse.mjs";
+import { changesCloudflareEnv } from "./env-mentions.mjs";
 
 const PROVIDER = "cloudflare-d1";
 const WRANGLER = "wrangler";
@@ -220,7 +221,7 @@ function mentionsCall(command, rules) {
 // The reason to refuse a whole command line, or null.
 export function databaseReason(command, rules, shell = "bash", processEnv = process.env) {
   if (!rules.length || !mentionsCall(foldContinuations(command, shell), rules)) return null;
-  const lineMentionsEnv = MENTIONS_ENV.test(foldContinuations(command, shell));
+  const lineMentionsEnv = changesCloudflareEnv(foldContinuations(command, shell), shell);
   const calls = {
     find: (word) => callFor(rules, word),
     reason: (raws, j, call) => (call.kind === WRANGLER ? wranglerReason(raws, j, rules, processEnv, lineMentionsEnv) : scriptReason(raws, j, rules, call.manager)),

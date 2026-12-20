@@ -25,16 +25,19 @@ function readHereString(segment, i) {
   if (end < 0) return null;
   const opener = segment.slice(i).match(HERE_STRING)[0];
   const close = segment.slice(0, end).endsWith(`\n${opener[1]}@`) ? end - 3 : end;
-  return { text: segment.slice(i + opener.length, Math.max(close, i + opener.length)), next: end };
+  const body = segment.slice(i + opener.length, Math.max(close, i + opener.length));
+  return { text: body, next: end, quote: opener[1], body };
 }
 
 // Where a quote opened at `from` closes, skipping escaped characters (bash's backslash, PowerShell's
 // backtick; a PowerShell backslash is a path separator), or -1 when it never does. A `$'…'` string
-// skips escapes too, though its closing character is a single quote.
-function closingQuote(segment, from, kind, mark) {
+// skips escapes too, though its closing character is a single quote. In PowerShell a doubled quote
+// (`''` in single quotes, `""` in double) is one literal quote, not a close.
+function closingQuote(segment, from, kind, mark, powershell) {
   const quote = kind === ANSI_C ? "'" : kind;
   for (let j = from + 1; j < segment.length; j++) {
-    if (segment[j] === quote) return j;
+    if (segment[j] === quote && powershell && segment[j + 1] === quote) j++;
+    else if (segment[j] === quote) return j;
     if (segment[j] === mark && kind !== "'") j++;
   }
   return -1;
@@ -78,11 +81,15 @@ function decodeAnsiC(body) {
 // What the shell makes of a quoted body: single quotes are literal, double quotes drop the escape mark
 // before the characters it can escape (PowerShell: any), and `$'…'` decodes bash's ANSI-C escapes.
 function unescapeBody(body, kind, powershell) {
-  if (kind === "'") return body;
   if (kind === ANSI_C) return decodeAnsiC(body);
+  if (kind === "'") return powershell ? body.replaceAll("''", "'") : body;
   const mark = powershell ? "`" : "\\";
   let out = "";
   for (let j = 0; j < body.length; j++) {
+    if (powershell && body[j] === '"' && body[j + 1] === '"') {
+      out += body[j++];
+      continue;
+    }
     const escapes = body[j] === mark && j + 1 < body.length && (powershell || BASH_DOUBLE_ESCAPES.has(body[j + 1]));
     out += escapes ? body[++j] : body[j];
   }
@@ -97,9 +104,10 @@ function readQuoted(segment, i, powershell) {
   const quote = segment[open];
   if (quote !== '"' && quote !== "'") return null;
   const kind = dollar && quote === "'" ? ANSI_C : quote;
-  const close = closingQuote(segment, open, kind, powershell ? "`" : "\\");
+  const close = closingQuote(segment, open, kind, powershell ? "`" : "\\", powershell);
   if (close < 0) return null;
-  return { text: unescapeBody(segment.slice(open + 1, close), kind, powershell), next: close + 1 };
+  const body = segment.slice(open + 1, close);
+  return { text: unescapeBody(body, kind, powershell), next: close + 1, quote: kind, body };
 }
 
 function readWordPart(segment, i, powershell) {
@@ -108,6 +116,21 @@ function readWordPart(segment, i, powershell) {
     if (here) return here;
   }
   return readQuoted(segment, i, powershell);
+}
+
+// The quoted words of a segment as written, each with its quote (`"`, `'` or `$'`) and its body before any
+// escape is removed, for the rules that read what a double-quoted string or here-string runs.
+export function quotedParts(segment, shell = "bash") {
+  const powershell = shell === "powershell";
+  const mark = powershell ? "`" : "\\";
+  const parts = [];
+  for (let i = 0; i < segment.length; ) {
+    const part = readWordPart(segment, i, powershell);
+    if (part) parts.push(part);
+    if (part) i = part.next;
+    else i += (segment[i] === mark || (!powershell && segment.startsWith("$$", i))) && i + 1 < segment.length ? 2 : 1;
+  }
+  return parts;
 }
 
 // Splits a segment into words as the shell would: whitespace separates outside quotes; a quote pair anywhere

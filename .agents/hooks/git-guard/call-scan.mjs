@@ -4,13 +4,13 @@
 // this file knows no CLI. Fail closed: a declared word is a call wherever it sits.
 import path from "node:path";
 import { foldContinuations, splitSegments } from "./shell-parse.mjs";
+import { HEREDOC, substitutionTexts } from "./substitutions.mjs";
 
 const SHELLS = "bash|sh|zsh|dash|ksh|fish|pwsh|powershell";
 const isShellStringFlag = (t) => /^-[a-zA-Z]*c$/.test(t) || ["-command", "/c"].includes(t.toLowerCase());
 // Shell punctuation glued to a word: `(cli`, `$(cli`, `<(cli`, `` `cli ``, `{cli`, `x="$(cli`, `cli)`.
 const LEADING = /^.*(\$\(|`|[<>]\()|^[({&]+/;
 const TRAILING = /[)`};"']+$/;
-const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\s|\)|"|$)/g;
 const SHELL_HEREDOC = new RegExp(`\\b(?:${SHELLS})\\b[^\\n]*<<-?\\s*(['"]?)(\\w+)\\1[^\\n]*\\n([\\s\\S]*?)\\n\\s*\\2(?=\\s|$)`, "g");
 
 // A value the shell works out at run time (`$E`, `$(cat env)`, a glob, `produc"tion"`) could be any
@@ -105,8 +105,7 @@ function executedText(raws, j, shell) {
   const raw = raws[j];
   if (j > 0 && isShellStringFlag(raws[j - 1])) return [{ text: unquote(raw), shell: shellBefore(raws, j - 1) ?? shell }];
   if (!raw.startsWith('"')) return [];
-  const text = unquote(raw).replace(HEREDOC, "");
-  return [...text.matchAll(/\$\(|`/g)].map((m) => ({ text: text.slice(m.index + m[0].length), shell }));
+  return substitutionTexts(unquote(raw), shell).map((text) => ({ text, shell }));
 }
 
 // The shell a `-c` or `-Command` string is read by: the nearest shell word before its flag.
