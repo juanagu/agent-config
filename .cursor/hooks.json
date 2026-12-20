@@ -6,6 +6,12 @@
         "command": "node .agents/hooks/git-guard/git-guard.mjs --tool cursor",
         "timeout": 15
       }
+    ],
+    "beforeMCPExecution": [
+      {
+        "command": "node .agents/hooks/git-guard/git-guard.mjs --tool cursor",
+        "timeout": 15
+      }
     ]
   }
 }

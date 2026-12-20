@@ -168,6 +168,21 @@ describe("the shell forms around the CLI", () => {
     blocked("cd /app & fakecloud up -e production");
     blocked("grep fakecloud notes.txt");
   });
+  it("reads the flags after a runner's own -- as the CLI's, and finds its .cmd and .ps1 launchers", () => {
+    blocked("npm exec fakecloud -- up -e production");
+    blocked("npm exec fakecloud -- up");
+    allowed("npm exec fakecloud -- up -e staging");
+    allowed("npx fakecloud -- logs -e production");
+  });
+  it("reads a leading -- as the runner's only when a runner reached the CLI", () => {
+    blocked("fakecloud -- up -e staging");
+    blocked("fakecloud -- up --environment staging");
+    allowed("npx fakecloud -- up -e staging");
+    allowed("pnpm dlx fakecloud -- up -e staging");
+    allowed("bunx fakecloud -- up -e staging");
+    blocked("fakecloud.cmd up -e production");
+    blocked("node_modules\\.bin\\fakecloud.ps1 up");
+  });
   it("reads a heredoc a shell receives as commands", () => blocked("bash <<EOF\nfakecloud up -e production\nEOF"));
   it("does not read a commit message as commands", () => {
     allowed("git commit -m \"$(cat <<'EOF'\nfix: document `fakecloud up` usage\nEOF\n)\"");

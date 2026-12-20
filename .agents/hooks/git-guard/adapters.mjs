@@ -4,6 +4,14 @@
 const CLAUDE_SHELLS = new Set(["Bash", "PowerShell"]);
 const COPILOT_SHELLS = new Set(["bash", "powershell", "Bash"]);
 const ANTIGRAVITY_SHELL = "run_command";
+const CLAUDE_MCP_PREFIX = "mcp__";
+// Cursor's two events share one payload shape; only the event name says which call it is, so anything
+// else goes through the shell rules.
+const CURSOR_MCP_EVENT = "beforeMCPExecution";
+
+// An MCP call as the database rule reads it: the tool's full name, its input, and other text that names
+// the server (a URL, a launch command) which the tool pattern is tested against too.
+const mcpCall = (name, input, hints = []) => ({ mcp: { name, input, hints: hints.filter((h) => typeof h === "string" && h) } });
 
 // Copilot may hand the tool arguments over as a JSON string rather than an object.
 function asObject(value) {
@@ -26,18 +34,23 @@ function denyJson(payload) {
 export const ADAPTERS = {
   // PreToolUse on Bash|PowerShell. Exit 2 blocks and the stderr text is shown to the model.
   claude: {
-    read: (input) =>
-      CLAUDE_SHELLS.has(input.tool_name)
-        ? { command: input.tool_input?.command ?? "", cwd: input.cwd, shell: shellOf(input.tool_name) }
-        : null,
+    read: (input) => {
+      if (input.tool_name?.startsWith(CLAUDE_MCP_PREFIX)) return mcpCall(input.tool_name, input.tool_input);
+      if (!CLAUDE_SHELLS.has(input.tool_name)) return null;
+      return { command: input.tool_input?.command ?? "", cwd: input.cwd, shell: shellOf(input.tool_name) };
+    },
     deny: (reason) => {
       process.stderr.write(`${reason}\n`);
       return 2;
     },
   },
-  // beforeShellExecution: the event itself is shell-only. `continue` stays true: deny this command, not the agent.
+  // beforeShellExecution (`command`) and beforeMCPExecution (`tool_name`, `tool_input`, `mcp_server_name`).
+  // `continue` stays true: deny this command, not the agent.
   cursor: {
-    read: (input) => ({ command: input.command ?? "", cwd: input.cwd }),
+    read: (input) => {
+      if (input.hook_event_name === CURSOR_MCP_EVENT) return mcpCall(`${input.mcp_server_name ?? ""}__${input.tool_name}`, input.tool_input, [input.url, input.mcp_server_url, input.command]);
+      return { command: input.command ?? "", cwd: input.cwd };
+    },
     deny: (reason) => denyJson({ continue: true, permission: "deny", user_message: reason, agent_message: reason }),
   },
   // preToolUse (camelCase: toolName bash|powershell, toolArgs) or the PascalCase PreToolUse form, which

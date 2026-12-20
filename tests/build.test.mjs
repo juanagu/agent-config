@@ -96,11 +96,12 @@ test("hook registrations point every tool at the one script with its own --tool 
     build(root);
     const script = ".agents/hooks/git-guard/git-guard.mjs";
     const claude = JSON.parse(read(root, ".claude/settings.json"));
-    assert.equal(claude.hooks.PreToolUse[0].matcher, "Bash|PowerShell");
+    assert.equal(claude.hooks.PreToolUse[0].matcher, "Bash|PowerShell|mcp__.*");
     assert.equal(claude.hooks.PreToolUse[0].hooks[0].command, `node "$CLAUDE_PROJECT_DIR/${script}" --tool claude`);
     const cursor = JSON.parse(read(root, ".cursor/hooks.json"));
     assert.equal(cursor.version, 1);
     assert.equal(cursor.hooks.beforeShellExecution[0].command, `node ${script} --tool cursor`);
+    assert.equal(cursor.hooks.beforeMCPExecution[0].command, `node ${script} --tool cursor`);
     const copilot = JSON.parse(read(root, ".github/hooks/git-guard.json"));
     assert.equal(copilot.hooks.preToolUse[0].bash, `node ${script} --tool copilot`);
     assert.equal(copilot.hooks.preToolUse[0].matcher, "bash|powershell");
