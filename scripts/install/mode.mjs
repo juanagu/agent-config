@@ -94,10 +94,10 @@ function otherKeys(file) {
   }
 }
 
-// A file that names a mode is kept unless --ask, whose Enter keeps it too; a missing or broken
-// one is asked about.
+// A file that names a mode, or sets only autonomy (which leaves the mode to the machine), is kept
+// unless --ask, whose Enter keeps it too; a missing or broken one is asked about.
 function ask(current, flags, question, choices, fallback) {
   if (flags.yes || flags.noOptional || !canPrompt()) return null;
-  if (current?.mode && !flags.ask) return null;
+  if (current && !current.invalid && !flags.ask) return null;
   return askChoice(question, choices, current?.mode ?? fallback);
 }
