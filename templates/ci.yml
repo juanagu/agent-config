@@ -144,7 +144,12 @@ jobs:
             if (!report || typeof report.vulnerabilities !== "object") process.exit(2);
             let lock = {};
             try { lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8")); } catch {}
-            const installed = (name) => Object.entries(lock.packages ?? {}).filter(([path]) => path === "node_modules/" + name || path.endsWith("/node_modules/" + name)).map(([, entry]) => entry.version).filter(Boolean);
+            // The top-level copy is the one a move of `name` changes; nested copies count only when there is none.
+            const installed = (name) => {
+              const top = (lock.packages ?? {})["node_modules/" + name];
+              if (top) return top.version ? [top.version] : [];
+              return Object.entries(lock.packages ?? {}).filter(([path]) => path.endsWith("/node_modules/" + name)).map(([, entry]) => entry.version).filter(Boolean);
+            };
             const older = (a, b) => {
               const [x, y] = [a, b].map((v) => String(v).split(".").map((n) => parseInt(n, 10) || 0));
               for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);

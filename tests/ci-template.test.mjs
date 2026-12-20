@@ -137,7 +137,11 @@ test("an advisory with no fix, or only an older major, warns and passes", { skip
   const nestedOnly = { packages: { "node_modules/a/node_modules/eslint-config-next": { version: "16.3.8" } } };
   assert.equal(runStep(t, [DOWNGRADE], nestedOnly).status, 0, "a copy installed only nested is judged too");
   const olderCopy = { packages: { ...nestedOnly.packages, "node_modules/b/node_modules/eslint-config-next": { version: "13.0.0" } } };
-  assert.equal(runStep(t, [DOWNGRADE], olderCopy).status, 1, "an older copy makes the move a fix again");
+  assert.equal(runStep(t, [DOWNGRADE], olderCopy).status, 1, "with no top-level copy, an older nested one makes the move a fix");
+  const topNewer = { packages: { "node_modules/eslint-config-next": { version: "16.3.8" }, "node_modules/b/node_modules/eslint-config-next": { version: "13.0.0" } } };
+  assert.equal(runStep(t, [DOWNGRADE], topNewer).status, 0, "the top-level copy decides");
+  const topOlder = { packages: { "node_modules/eslint-config-next": { version: "13.0.0" } } };
+  assert.equal(runStep(t, [DOWNGRADE], topOlder).status, 1, "a top-level copy older than the fix makes it a fix");
 });
 
 test("a repo npm cannot audit is a warning naming the code, at once and without retries", { skip }, (t) => {

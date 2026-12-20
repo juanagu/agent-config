@@ -66,13 +66,20 @@ export function installedVersions(lock, name) {
   return paths.sort((a, b) => Number(b === top) - Number(a === top)).map((path) => lock.packages[path].version).filter(Boolean);
 }
 
+// The copies npm's `fixAvailable.name` would move: the top-level one, else every nested one.
+function movedCopies(lock, name) {
+  const all = installedVersions(lock, name);
+  return lock?.packages?.[`node_modules/${name}`] ? all.slice(0, 1) : all;
+}
+
 // What a fix costs. npm's `fixAvailable` is true (a semver-compatible update), false, or the
-// top-level package to move and the version to move it to. A move to an older version than every
-// installed copy (npm offering an old major) is no fix at all.
+// top-level package to move and the version to move it to. A move to an older version than the
+// top-level copy (npm offering an old major) is no fix at all; nested copies are judged only when
+// there is no top-level one, as other packages' private copies say nothing about that move.
 export function fixKind(fixAvailable, lock) {
   if (fixAvailable === true) return "patch-minor";
   if (!fixAvailable || typeof fixAvailable !== "object") return "none";
-  const installed = installedVersions(lock, fixAvailable.name);
+  const installed = movedCopies(lock, fixAvailable.name);
   if (installed.length && installed.every((current) => compareVersions(fixAvailable.version, current) < 0)) return "downgrade";
   if (fixAvailable.isSemVerMajor) return "major";
   return "patch-minor";
@@ -87,7 +94,8 @@ function advisories(vulnerability) {
 export function findingsFrom(report, lock, prodNames) {
   return Object.values(report.vulnerabilities ?? {}).map((v) => ({
     package: v.name,
-    installed: installedVersions(lock, v.name)[0] ?? null,
+    // Every copy, since reading an advisory's range needs a semver library this helper lacks; step 3 checks each.
+    installed: installedVersions(lock, v.name),
     severity: v.severity,
     scope: prodNames.has(v.name) ? "production" : "dev",
     direct: Boolean(v.isDirect),

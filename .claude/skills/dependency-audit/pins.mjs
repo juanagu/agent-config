@@ -125,7 +125,10 @@ function matrixValues(matrixLines, key) {
 export function workflowVersions(text) {
   return jobBlocks(text.split(/\r?\n/)).flatMap((job) => {
     const matrix = sectionUnder(job, "matrix");
-    return yamlValues(job.join("\n"), "node-version").flatMap((value) => {
+    // The matrix axis and its exclude entries are read through matrixValues only, never as pins themselves.
+    const start = matrix.length ? job.findIndex((line) => /^\s*matrix:\s*(#.*)?$/.test(line)) + 1 : 0;
+    const outside = job.filter((_, i) => i < start || i >= start + matrix.length);
+    return yamlValues(outside.join("\n"), "node-version").flatMap((value) => {
       const ref = value.match(MATRIX_REFERENCE);
       if (!ref) return [value];
       const listed = matrixValues(matrix, ref[1]).filter((v) => !MATRIX_REFERENCE.test(v));

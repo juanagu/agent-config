@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 import { auditRepoSafely, guarded, parseArgs, resolveDirs, siblingRepos } from "../.agents/skills/dependency-audit/audit.mjs";
 import { dependabotAlerts, repoSlug } from "../.agents/skills/dependency-audit/dependabot.mjs";
 import { evaluatePin, latestSecurity } from "../.agents/skills/dependency-audit/node-runtime.mjs";
-import { auditNpm, fixKind, installedVersions, parseAuditOutput, runNpmAudit } from "../.agents/skills/dependency-audit/npm-audit.mjs";
+import { auditNpm, findingsFrom, fixKind, installedVersions, parseAuditOutput, runNpmAudit } from "../.agents/skills/dependency-audit/npm-audit.mjs";
 import { auditNpmProjects, findLockfileDirs, findNpmDirs } from "../.agents/skills/dependency-audit/npm-projects.mjs";
 import { dockerVersions, findPins, workflowVersions } from "../.agents/skills/dependency-audit/pins.mjs";
 import { freshDir } from "./support/fixture-clone.mjs";
@@ -76,15 +76,23 @@ test("fixKind: true is a patch or minor, a major is a major, an older version th
   assert.equal(fixKind({ name: "next", version: "16.0.4", isSemVerMajor: false }, LOCK), "patch-minor");
 });
 
-test("fixKind looks at nested copies: a downgrade only when every installed copy is newer", () => {
-  const lock = { packages: { "": {}, "node_modules/a/node_modules/semver": { version: "7.5.0" }, "node_modules/b/node_modules/semver": { version: "6.3.0" }, "node_modules/only-nested/node_modules/x": { version: "3.0.0" } } };
-  assert.equal(fixKind({ name: "x", version: "2.0.0", isSemVerMajor: true }, lock), "downgrade", "installed only nested");
-  assert.equal(fixKind({ name: "semver", version: "7.5.4", isSemVerMajor: false }, lock), "patch-minor");
-  assert.equal(fixKind({ name: "semver", version: "6.4.0", isSemVerMajor: true }, lock), "major", "one copy is older, so it is a move forward for it");
-  assert.equal(fixKind({ name: "semver", version: "5.0.0", isSemVerMajor: true }, lock), "downgrade");
-  assert.equal(fixKind({ name: "absent", version: "1.0.0", isSemVerMajor: true }, lock), "major");
-  assert.equal(installedVersions(lock, "semver").length, 2);
+test("fixKind judges the top-level copy, and nested copies only when there is none", () => {
+  const nested = { packages: { "": {}, "node_modules/a/node_modules/semver": { version: "7.5.0" }, "node_modules/b/node_modules/semver": { version: "6.3.0" }, "node_modules/only-nested/node_modules/x": { version: "3.0.0" } } };
+  assert.equal(fixKind({ name: "x", version: "2.0.0", isSemVerMajor: true }, nested), "downgrade", "installed only nested");
+  assert.equal(fixKind({ name: "semver", version: "7.5.4", isSemVerMajor: false }, nested), "patch-minor");
+  assert.equal(fixKind({ name: "semver", version: "6.4.0", isSemVerMajor: true }, nested), "major", "one nested copy is older, so it is a move forward for it");
+  assert.equal(fixKind({ name: "semver", version: "5.0.0", isSemVerMajor: true }, nested), "downgrade");
+  assert.equal(fixKind({ name: "absent", version: "1.0.0", isSemVerMajor: true }, nested), "major");
+  const topAndNested = { packages: { "node_modules/semver": { version: "7.6.0" }, "node_modules/x/node_modules/semver": { version: "5.7.2" } } };
+  assert.equal(fixKind({ name: "semver", version: "6.3.1", isSemVerMajor: true }, topAndNested), "downgrade", "an older nested copy says nothing about the top-level move");
+  assert.equal(installedVersions(nested, "semver").length, 2);
   assert.deepEqual(installedVersions({ packages: { "node_modules/s": { version: "1.0.0" }, "node_modules/p/node_modules/s": { version: "2.0.0" } } }, "s"), ["1.0.0", "2.0.0"]);
+});
+
+test("findingsFrom lists every installed version, so a vulnerable nested copy is not hidden by a patched top-level one", () => {
+  const lock = { packages: { "node_modules/semver": { version: "7.6.0" }, "node_modules/x/node_modules/semver": { version: "5.7.2" } } };
+  const report = { vulnerabilities: { semver: { name: "semver", severity: "high", via: [{ title: "t", url: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc", severity: "high", range: "<6.0.0" }], fixAvailable: true } } };
+  assert.deepEqual(findingsFrom(report, lock, new Set(["semver"]))[0].installed, ["7.6.0", "5.7.2"]);
 });
 
 test("auditNpm splits production from dev and triages each finding", async (t) => {
@@ -95,7 +103,7 @@ test("auditNpm splits production from dev and triages each finding", async (t) =
   const by = Object.fromEntries(result.findings.map((f) => [f.package, f]));
   assert.deepEqual([by.next.scope, by.next.fix, by.next.advisories[0].ghsa], ["production", "patch-minor", "GHSA-1111-2222-3333"]);
   assert.deepEqual([by["eslint-config-next"].scope, by["eslint-config-next"].fix], ["dev", "downgrade"]);
-  assert.deepEqual([by.vitest.scope, by.vitest.fix, by.vitest.installed], ["dev", "major", "2.1.4"]);
+  assert.deepEqual([by.vitest.scope, by.vitest.fix, by.vitest.installed], ["dev", "major", ["2.1.4"]]);
 });
 
 test("auditNpm falls back to the lockfile's versions when the endpoint stays down, and says so", async (t) => {
@@ -226,6 +234,11 @@ test("a matrix reference resolves from its own job's matrix, never from another 
     "          node-version: ${{ matrix.node }}",
   ].join("\n");
   assert.deepEqual(workflowVersions(workflow), ["20", "22", "${{ matrix.node }}", "24"]);
+});
+
+test("a matrix keyed node-version is filtered by its exclude like any other key", () => {
+  const workflow = ["jobs:", "  test:", "    strategy:", "      matrix:", "        node-version: [18, 20, 22]", "        exclude:", "          - node-version: 18", "    steps:", "      - with:", "          node-version: ${{ matrix.node-version }}"].join("\n");
+  assert.deepEqual(workflowVersions(workflow), ["20", "22"]);
 });
 
 test("dockerVersions fills FROM node:${ARG} from the file's ARG defaults", () => {
