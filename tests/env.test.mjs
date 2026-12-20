@@ -147,3 +147,12 @@ test("gitPull acts on the clone even when a hook's GIT_DIR points elsewhere", ()
     }
   });
 });
+
+test("hasCommand accepts a PATH entry wrapped in double quotes", () => {
+  const dir = stubDir("agent-config-quoted-cmd");
+  try {
+    assert.equal(withPath(`"${dir}"`, () => hasCommand("agent-config-quoted-cmd")), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

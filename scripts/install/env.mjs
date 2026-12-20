@@ -5,9 +5,12 @@ import { delimiter, isAbsolute, join } from "node:path";
 // Scans PATH in process: no child process and no shell, and, unlike where.exe, never the current
 // directory, so a file named like the command in the folder the installer runs from does not count.
 export function hasCommand(name) {
-  const dirs = (process.env.PATH ?? "").split(delimiter).filter((dir) => isAbsolute(dir));
+  const dirs = (process.env.PATH ?? "").split(delimiter).map(unquote).filter((dir) => isAbsolute(dir));
   return dirs.some((dir) => commandNames(name).some((file) => isRunnable(join(dir, file))));
 }
+
+// where.exe accepts a PATH entry wrapped in double quotes ("C:\Program Files\nodejs").
+const unquote = (dir) => dir.replace(/^"(.*)"$/, "$1");
 
 function commandNames(name) {
   if (process.platform !== "win32") return [name];

@@ -78,9 +78,9 @@ test("an address with a trailing dot is read as the host it names", () => {
   assert.equal(identityProblem("me@juani.dev."), null);
 });
 
-test("an identity that may be set under includeIf is not reported as unset", (t) => {
+test("includeIf excuses an unset identity but not a machine address in the base file", (t) => {
   assert.deepEqual(identitySetup(t, '[includeIf "gitdir:~/work/"]\n\tpath = ~/.gitconfig-work\n').run(), []);
-  assert.deepEqual(identitySetup(t, '[includeif "gitdir:~/work/"]\n\tpath = ~/.gitconfig-work\n[user]\n\temail = me@box.local\n').run(), []);
+  assert.ok(identitySetup(t, '[includeif "gitdir:~/work/"]\n\tpath = ~/.gitconfig-work\n[user]\n\temail = me@box.local\n').run()[0].includes("me@box.local"));
   assert.match(identitySetup(t, "[core]\n\tautocrlf = false\n").run()[0], /has no global user\.email/);
 });
 

@@ -44,14 +44,14 @@ export function checkGitIdentity(home, { findGithubUser = defaultGithubUser } = 
   const email = readGlobal(home, ["user.email"]);
   if (email.error) return uncheckedMessage(email.error);
   const problem = identityProblem(email.value);
-  if (!problem || hasConditionalInclude(home)) return null;
+  if (!problem || (problem === "unset" && hasConditionalInclude(home))) return null;
   return identityMessage(problem, email.value, findGithubUser(home));
 }
 
 const uncheckedMessage = (error) => `Warning: git's global user.email could not be checked (${error}).`;
 
-// An identity set under includeIf depends on the repository git runs in, which the installer's
-// folder is not, so an address read as unset or a machine one proves nothing.
+// An identity may be set under includeIf, which depends on the repository git runs in, so an
+// unset address proves nothing; a machine address in the base file still does.
 function hasConditionalInclude(home) {
   return [join(home, ".gitconfig"), join(home, ".config", "git", "config")].some(
     (file) => existsSync(file) && /^\s*\[includeIf\b/im.test(readFileSync(file, "utf8")),
