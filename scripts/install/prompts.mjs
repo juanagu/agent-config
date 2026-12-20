@@ -64,6 +64,11 @@ export function createPrompter({ file, yes, noOptional, ask }) {
     return value;
   }
 
+  // Takes back a yes whose action failed, so the next run asks again.
+  function forget(key) {
+    delete saved[key];
+  }
+
   function save() {
     for (const [key, value] of [["copies", copies], ["imports", imports], ["links", links]]) {
       if (Object.keys(value).length) saved[key] = value;
@@ -73,5 +78,5 @@ export function createPrompter({ file, yes, noOptional, ask }) {
     writeJson(file, saved);
   }
 
-  return { confirm, decide, save, copies, imports, links };
+  return { confirm, decide, forget, save, copies, imports, links };
 }

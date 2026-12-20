@@ -432,14 +432,14 @@ test("explicit --rtk and --no-codegraph beat the defaults and are remembered, on
   const settings = readJson(join(claude, "settings.json"));
   assert.ok(hookCommands(settings).includes("rtk hook claude"));
   assert.equal(settings.permissions, undefined);
-  assert.deepEqual(answers(home), { rtk: true, codegraph: false, context7: false });
+  assert.deepEqual(answers(home), { rtk: true, codegraph: false, context7Rule: false });
 
   const fresh = freshDir(t);
   assert.equal(claudeHome(clone, fresh, "--no-rtk", "--no-codegraph", "--no-context7").status, 0);
   const created = readJson(join(fresh, ".claude", "settings.json"));
   assert.equal(created.permissions, undefined, "--no-codegraph and --no-context7 are honoured when settings.json is created");
   assert.deepEqual(hookCommands(created), [guardCommand(clone, "claude")]);
-  assert.deepEqual(answers(fresh), { rtk: false, codegraph: false, context7: false });
+  assert.deepEqual(answers(fresh), { rtk: false, codegraph: false, context7Rule: false });
 });
 
 // Every run here sets --home, so the server is never added for real: the installer prints the
@@ -449,9 +449,9 @@ test("--context7 adds the allow rule once and prints the command the server need
   const home = freshDir(t);
   const first = claudeHome(clone, home, "--no-rtk", "--no-codegraph", "--context7");
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /--home is not your home directory: Context7 was not added .* claude mcp add --scope user --transport http context7 https:\/\/mcp\.context7\.com\/mcp/);
+  assert.match(first.stdout, /--home is not your home directory .*the Context7 server was not looked for or added .* claude mcp add --scope user --transport http context7 https:\/\/mcp\.context7\.com\/mcp/);
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
-  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7: true });
+  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7Rule: true });
 
   assert.equal(claudeHome(clone, home, "--no-rtk", "--no-codegraph", "--context7").status, 0);
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
@@ -459,12 +459,12 @@ test("--context7 adds the allow rule once and prints the command the server need
 
 // The home is a temp dir posing as the real one, and a stub `claude` (a .cmd on Windows, the form
 // an npm install leaves) records what it was called with.
-function stubClaudeAtRealHome(t) {
+function stubClaudeAtRealHome(t, exitCode = 0) {
   const home = freshDir(t);
   const bin = freshDir(t);
   const record = join(bin, "args.txt");
-  if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@echo %*> "${record}"\r\n`);
-  else writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" > "${record}"\n`, { mode: 0o755 });
+  if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@echo %*> "${record}"\r\n@exit /b ${exitCode}\r\n`);
+  else writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" > "${record}"\nexit ${exitCode}\n`, { mode: 0o755 });
   const env = prependToPath(bin, { ...process.env, HOME: home, USERPROFILE: home });
   const clone = makeFixtureClone(t);
   const run = (...extra) => install(clone, ["--global", "--home", home, "--tool", "claude", "--skip-skills", "--no-rtk", "--no-codegraph", ...extra], env);
@@ -496,17 +496,57 @@ test("without a terminal or a flag, Context7 is not added; a server already ther
 });
 
 test("a Context7 server already in ~/.claude.json gets only the allow rule, and nothing once both are there", (t) => {
-  const clone = makeFixtureClone(t);
-  const home = freshDir(t);
+  const { home, record, run } = stubClaudeAtRealHome(t);
   writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http", url: "https://mcp.context7.com/mcp" } } });
-  const result = claudeHome(clone, home, "--no-rtk", "--no-codegraph", "--context7");
+  const result = run("--context7");
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(result.stdout, /Context7 was not added/);
+  assert.ok(!existsSync(record), "the server is there, so claude mcp add must not run");
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
 
-  const again = claudeHome(clone, home, "--no-rtk", "--no-codegraph", "--no-context7");
+  const again = run("--no-context7");
   assert.equal(again.status, 0, again.stderr);
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"], "a later no removes nothing");
+});
+
+test("a yes to the rule alone is not a yes to the server, and a no to the server is not a no to the rule", (t) => {
+  const { home, record, run } = stubClaudeAtRealHome(t);
+  const claudeJson = join(home, ".claude.json");
+  writeJson(claudeJson, { mcpServers: { context7: { type: "http" } } });
+  assert.equal(run("--context7").status, 0);
+  assert.equal(answers(home).context7Rule, true);
+  assert.equal(answers(home).context7, undefined);
+
+  writeJson(claudeJson, {});
+  assert.equal(run().status, 0);
+  assert.ok(!existsSync(record), "the earlier yes was to the rule, so the server is not re-added");
+
+  const other = stubClaudeAtRealHome(t);
+  assert.equal(other.run("--no-context7").status, 0);
+  assert.equal(answers(other.home).context7, false);
+  writeJson(join(other.home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
+  assert.equal(other.run().status, 0);
+  assert.deepEqual(readJson(join(other.home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
+});
+
+test("a failed claude mcp add writes no rule and keeps no yes, so the next run asks again", (t) => {
+  const { home, run } = stubClaudeAtRealHome(t, 1);
+  const first = run("--context7");
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /claude mcp add failed: Context7 was not added/);
+  assert.equal(readJson(join(home, ".claude", "settings.json")).permissions, undefined);
+  assert.equal(answers(home).context7, undefined);
+});
+
+test("an unreadable ~/.claude.json is unknown: the server is not added and the rule alone is offered", (t) => {
+  const { home, record, run } = stubClaudeAtRealHome(t);
+  writeFileSync(join(home, ".claude.json"), "{ not json");
+  const result = run("--context7");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Could not read .*\.claude\.json.*Context7 server was not added/);
+  assert.ok(!existsSync(record));
+  assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
+  assert.equal(answers(home).context7Rule, true);
 });
 
 test("an earlier no to the git-guard hook is honoured under --no-optional", (t) => {

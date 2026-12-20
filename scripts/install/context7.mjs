@@ -16,17 +16,30 @@ const SETUP_LEFTOVERS = [join(".claude", "rules", "context7.md"), join(".claude"
 
 export const ADD_COMMAND = `claude ${ADD_ARGS.join(" ")}`;
 
-export function isRegistered(home) {
-  const file = join(home, ".claude.json");
-  if (!existsSync(file)) return false;
-  try {
-    return Boolean(readJson(file).mcpServers?.[NAME]);
-  } catch {
-    return false;
+export const PLUGIN_RULE = "mcp__plugin_context7_*";
+
+// Where Claude Code may keep the server: user and local scope in ~/.claude.json (or the one under
+// CLAUDE_CONFIG_DIR), project scope in the working directory's .mcp.json, and the Context7 plugin
+// among the enabled ones. "unknown" when a file that exists cannot be read and nothing else
+// settles it: adding a second server on a guess is worse than asking.
+export function findServer(home, current, { env = process.env, cwd = process.cwd() } = {}) {
+  if (Object.entries(current.enabledPlugins ?? {}).some(([id, on]) => on && id.startsWith(`${NAME}@`))) return { state: "plugin" };
+  const files = [...new Set([env.CLAUDE_CONFIG_DIR && join(env.CLAUDE_CONFIG_DIR, ".claude.json"), join(home, ".claude.json"), join(cwd, ".mcp.json")].filter(Boolean))];
+  const unreadable = [];
+  for (const file of files) {
+    if (!existsSync(file)) continue;
+    try {
+      if (declaresServer(readJson(file))) return { state: "server" };
+    } catch {
+      unreadable.push(file);
+    }
   }
+  return unreadable.length ? { state: "unknown", unreadable } : { state: "absent" };
 }
 
-// Writes the real ~/.claude.json whatever --home says. On Windows an npm-installed claude is a
+const declaresServer = (config) => Boolean(config.mcpServers?.[NAME]) || Object.values(config.projects ?? {}).some((project) => project?.mcpServers?.[NAME]);
+
+// Writes the real ~/.claude.json whatever --home says; true when the server was added. On Windows an npm-installed claude is a
 // .cmd that only a shell starts, and Node deprecates an args array with a shell (DEP0190), so
 // it gets the command as one string.
 export function register() {

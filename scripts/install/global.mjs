@@ -5,12 +5,11 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { linkRepoAgents } from "./agents.mjs";
-import * as context7 from "./context7.mjs";
+import { offerContext7 } from "./context7-offer.mjs";
 import { hasCommand } from "./env.mjs";
 import { readJson, writeJson } from "./json.mjs";
 import { createLinker } from "./link.mjs";
 import * as nudge from "./nudge.mjs";
-import { isRealHome } from "./paths.mjs";
 import * as settings from "./settings.mjs";
 import { linkRepoSkills } from "./skills.mjs";
 import { globalTargets } from "./targets.mjs";
@@ -180,41 +179,6 @@ function once(compute) {
     if (!done) [value, done] = [compute(), true];
     return value;
   };
-}
-
-// Context7 serves the library docs the standards send an agent to. One answer covers the server
-// and the rule that lets its tools run without a prompt; with the server already there, the
-// question is about the rule alone. Adding the server sends queries to a third party, so it takes
-// a yes (typed, --context7 or --yes): a run without a terminal adds only the rule, for a server
-// already there.
-async function offerContext7(current, prompter, flags, home) {
-  warnContext7Leftovers(home);
-  const registered = context7.isRegistered(home);
-  const allowed = settings.hasAllowRule(current, context7.CONTEXT7_RULE);
-  if (registered && allowed) return false;
-  const question = registered
-    ? "Allow the Context7 MCP tools without a prompt?"
-    : "Add Context7, an MCP server for current library docs (no key needed), and allow its tools without a prompt?";
-  const add = flags.context7 !== null ? prompter.decide("context7", flags.context7) : await prompter.confirm("context7", question, registered);
-  if (!add) return false;
-  if (!registered) registerContext7(home);
-  if (allowed) return false;
-  settings.addAllowRule(current, context7.CONTEXT7_RULE);
-  return true;
-}
-
-// `claude mcp add` writes the real ~/.claude.json, so a run with another --home only says how.
-function registerContext7(home) {
-  const manual = `Add it with: ${context7.ADD_COMMAND}`;
-  if (!isRealHome(home)) console.log(`--home is not your home directory: Context7 was not added to the real ~/.claude.json. ${manual}`);
-  else if (!hasCommand("claude")) console.log(`The claude CLI is not on PATH: Context7 was not added. ${manual}`);
-  else if (!context7.register()) console.log(`claude mcp add failed: Context7 was not added. ${manual}`);
-}
-
-// The files are the user's, so they are named, never deleted.
-function warnContext7Leftovers(home) {
-  const found = context7.setupLeftovers(home);
-  if (found.length) console.log(`Context7's own setup left ${found.join(" and ")}: they tell the agent to always query Context7, against the standards' order. Delete them (docs/claude-code.md, Library docs).`);
 }
 
 // A session-start nudge, for every tool: --no-<name>-nudge takes it out and records the no; an
