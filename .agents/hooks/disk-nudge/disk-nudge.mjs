@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Session-start hook: when the drive holding the home directory is low on free space, tells the
-// agent to say so and to look at Docker; otherwise prints nothing. It reads the drive's free
-// space (statfs) and one local date, and nothing else: no docker call, no network, never stdin,
-// always exit 0, so it can neither fail nor slow a session. It fires on every session start while
-// the drive is low; the prune stamp only supplies the date shown in the text, never silences it.
+// agent to say so and to look at Docker; otherwise prints nothing. It checks the home drive and the
+// drive holding Docker Desktop's disk image when the user moved it. It reads free space (statfs),
+// Docker Desktop's settings file (Windows, macOS and Linux) and one local date, and nothing else: no docker call, no network,
+// never stdin, always exit 0, so it can neither fail nor slow a session. It fires on every new
+// session while a drive is low (Claude Code: matcher `startup`, not resume, clear or compact); the
+// prune stamp only supplies the date shown in the text, never silences it.
 //
 //   node disk-nudge.mjs --tool claude|cursor|copilot|antigravity
 import { readFileSync, statfsSync } from "node:fs";
@@ -14,10 +16,12 @@ const GB = 1024 ** 3;
 // Loaded when the hook runs rather than imported, so a missing file cannot crash a session.
 const STAMP_MODULE = "../../skills/docker-reclaim/stamp.mjs";
 const stampModule = await import(STAMP_MODULE).catch(() => null);
+const SPACE_MODULE = "../../skills/docker-reclaim/disk-space.mjs";
+const spaceModule = await import(SPACE_MODULE).catch(() => null);
 const shared = await import("../session-answer.mjs").catch(() => null);
 
-export const nudgeText = (freeGb, lastPrune = null) =>
-  `The home drive has only ${freeGb.toFixed(1)} GB free${lastPrune ? ` (last docker prune: ${lastPrune})` : ""}: tell the user how much is free. If Docker is installed, run the docker-reclaim skill's report (it shows the last prune date); prune only when Docker's images or build cache are what holds the space, and never delete volumes. If a prune ran in the last 24 hours, do not prune again: on Windows remind the user of the skill's compact step (their elevated shell) instead.`;
+export const nudgeText = (freeGb, lastPrune = null, drive = "home drive") =>
+  `The ${drive} has only ${freeGb.toFixed(1)} GB free${lastPrune ? ` (last docker prune: ${lastPrune})` : ""}: tell the user how much is free. If Docker is installed, run the docker-reclaim skill's report (it shows the last prune date); prune only when Docker's images or build cache are what holds the space, and never delete volumes. The prune refuses to run again within 24 hours: then, on Windows, remind the user of the skill's compact step (their elevated shell) instead.`;
 
 // The threshold in GB from AGENT_CONFIG_DISK_MIN_GB; anything that is not a positive number
 // falls back to the default rather than silencing the nudge.
@@ -34,14 +38,31 @@ export function validStamp(stampText, now = Date.now()) {
   return Number.isNaN(time) || time > now ? null : text;
 }
 
-export function answer(tool, freeGb, minGb = DEFAULT_MIN_FREE_GB, lastPrune = null) {
+export function answer(tool, freeGb, minGb = DEFAULT_MIN_FREE_GB, lastPrune = null, drive = "home drive") {
   if (!(freeGb < minGb) || !shared) return "";
-  return shared.answerFor(tool, nudgeText(freeGb, lastPrune));
+  return shared.answerFor(tool, nudgeText(freeGb, lastPrune, drive));
 }
 
-export function freeGbAt(path, stat = statfsSync) {
+// Without the shared module the home drive is still measured, so only the moved-image check goes.
+export function freeGbAt(path, stat = statfsSync, space = spaceModule) {
+  if (space) return space.freeBytes(path, stat) / GB;
   const info = stat(path);
   return (info.bavail * info.bsize) / GB;
+}
+
+// The emptiest of the home drive and the drive holding a moved Docker disk image; a folder that
+// cannot be read is skipped, since the nudge must never fail a session.
+export function lowestDrive(env, home, stat, readText, platform = process.platform) {
+  const imageDir = spaceModule?.configuredDiskDir(env, home, readText, platform) ?? null;
+  const drives = [{ name: "home drive", path: home }, ...(imageDir ? [{ name: `drive holding Docker's disk image (${imageDir})`, path: imageDir }] : [])];
+  const measured = drives.flatMap(({ name, path }) => {
+    try {
+      return [{ name, freeGb: freeGbAt(path, stat) }];
+    } catch {
+      return [];
+    }
+  });
+  return measured.reduce((low, drive) => (drive.freeGb < low.freeGb ? drive : low), { name: "home drive", freeGb: Infinity });
 }
 
 function readStamp(env, home) {
@@ -52,9 +73,10 @@ function readStamp(env, home) {
   }
 }
 
-export function run(argv = process.argv.slice(2), env = process.env, stat = statfsSync, home = homedir(), now = Date.now()) {
+export function run(argv = process.argv.slice(2), env = process.env, stat = statfsSync, home = homedir(), now = Date.now(), readText = (path) => readFileSync(path, "utf8"), platform = process.platform) {
   const stamp = stampModule ? readStamp(env, home) : null;
-  return answer(shared?.toolArg(argv), freeGbAt(home, stat), minFreeGb(env), validStamp(stamp, now));
+  const low = lowestDrive(env, home, stat, readText, platform);
+  return answer(shared?.toolArg(argv), low.freeGb, minFreeGb(env), validStamp(stamp, now), low.name);
 }
 
 if (shared?.invokedDirectly(import.meta.url)) {
