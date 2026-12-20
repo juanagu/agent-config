@@ -148,6 +148,9 @@ describe("trunk protection (any repo)", () => {
   it("does not count --abort spelled inside another argument or after --", () => {
     blocked('git merge -m "x --abort" feat/x', plainRepo);
     blocked("git merge feat/x -- --abort", plainRepo);
+    blocked("git merge -m --abort feat/x", plainRepo);
+    blocked("git merge --into-name --abort feat/x", plainRepo);
+    blocked("git rebase --abort main", plainRepo);
     blocked("git commit --abort -m x", plainRepo);
   });
   it("still blocks the commit chained after a merge --abort on trunk", () => {

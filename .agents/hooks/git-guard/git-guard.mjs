@@ -327,10 +327,10 @@ function stashReasons(rest, dir, state) {
   return stashReason(rest, args);
 }
 
-// Options end at `--`; a later token is a path or revision, never the flag.
+// Git takes --abort and --quit only alone, so anything beside them (`merge -m --abort feat/x`) is a real
+// merge whose message happens to read like the flag.
 function endsOperation(rest) {
-  const end = rest.indexOf("--");
-  return (end === -1 ? rest : rest.slice(0, end)).some((a) => ENDS_OPERATION.has(a));
+  return rest.length === 1 && ENDS_OPERATION.has(rest[0]);
 }
 
 function checkGit(parsedGit, dir, state) {
