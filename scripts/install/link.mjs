@@ -1,9 +1,7 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { sha256 } from "./json.mjs";
-import { samePath, toPosix } from "./paths.mjs";
-
-export { samePath };
+import { sameSpelling, toPosix } from "./paths.mjs";
 
 function lstat(path) {
   try {
@@ -13,7 +11,8 @@ function lstat(path) {
   }
 }
 
-function removeLink(path) {
+// A symlink, or a directory junction on Windows, which unlink refuses.
+export function removeLink(path) {
   try {
     unlinkSync(path);
   } catch {
@@ -44,7 +43,7 @@ export function createLinker(toolDir, copies = {}, imports = {}, links = {}) {
   // A relative target is read from the link's own folder, as the file system reads it.
   function linksTo(path, target) {
     const stat = lstat(path);
-    return Boolean(stat?.isSymbolicLink() && samePath(resolve(dirname(path), readlinkSync(path)), target));
+    return Boolean(stat?.isSymbolicLink() && sameSpelling(resolve(dirname(path), readlinkSync(path)), target));
   }
 
   // Our own unchanged copy, written where a file link could not be made at the time.
@@ -171,16 +170,16 @@ export function createLinker(toolDir, copies = {}, imports = {}, links = {}) {
     return { removed, left };
   }
 
-  // The record's key for `path`, under samePath's idea of one spelling (case on Windows).
+  // The record's key for `path`, under sameSpelling's idea of one spelling (case on Windows).
   function recordKey(path) {
-    return Object.keys(links).find((key) => samePath(key, path));
+    return Object.keys(links).find((key) => sameSpelling(key, path));
   }
 
   // A record whose path no longer holds a link is dropped. One the user pointed elsewhere is kept,
   // since its old target is what tells that link apart from ours.
   function pruneRecords(dir) {
     for (const key of Object.keys(links)) {
-      if (samePath(dirname(key), dir) && !lstat(key)?.isSymbolicLink()) delete links[key];
+      if (sameSpelling(dirname(key), dir) && !lstat(key)?.isSymbolicLink()) delete links[key];
     }
   }
 

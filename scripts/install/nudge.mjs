@@ -99,6 +99,12 @@ export function onlySeedKeys(settings, nudge, tool) {
   return Object.keys(settings).every((key) => seeded.includes(key));
 }
 
+// Whether a file the nudges registered in is the installer's alone and now holds nothing else: every
+// nudge in it must call it its own, so one that shares the file with the user's hooks keeps it.
+export function isEmptyOwnFile(settings, nudges, tool) {
+  return nudges.every((item) => nudgeTarget(item, tool).ownFile && onlySeedKeys(settings, item, tool));
+}
+
 export function hasNudge(settings, nudge, tool) {
   return arrayAt(settings, nudgeTarget(nudge, tool).path).some((entry) => runsScript(entry, nudge.needle));
 }

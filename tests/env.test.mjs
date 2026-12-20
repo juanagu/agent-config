@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { cleanGitEnv } from "./support/git-env.mjs";
 
 const envModule = new URL("../scripts/install/env.mjs", import.meta.url).href;
@@ -36,7 +36,59 @@ test("a probe passing args through shell: true fails under --throw-deprecation",
   assert.match(result.stderr, /DEP0190/);
 });
 
-const { offDefaultBranchWarning } = await import(envModule);
+const { hasCommand, offDefaultBranchWarning } = await import(envModule);
+
+// An executable stub named `name` in a directory of its own, to put on PATH.
+function stubDir(name) {
+  const dir = mkdtempSync(join(tmpdir(), "agent-config-stub-"));
+  const file = process.platform === "win32" ? `${name}.cmd` : name;
+  writeFileSync(join(dir, file), "stub", { mode: 0o755 });
+  return dir;
+}
+
+const withPath = (value, fn) => {
+  const saved = process.env.PATH;
+  process.env.PATH = value;
+  try {
+    return fn();
+  } finally {
+    process.env.PATH = saved;
+  }
+};
+
+test("hasCommand finds a stub in a PATH entry and no longer once the entry is gone", () => {
+  const dir = stubDir("agent-config-stub-cmd");
+  try {
+    assert.equal(withPath(dir, () => hasCommand("agent-config-stub-cmd")), true);
+    assert.equal(withPath(join(dir, "elsewhere"), () => hasCommand("agent-config-stub-cmd")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hasCommand does not search the current directory, empty or relative PATH entries included", () => {
+  const dir = stubDir("agent-config-stub-cwd");
+  const script = `import { hasCommand } from ${JSON.stringify(envModule)}; console.log(hasCommand("agent-config-stub-cwd"));`;
+  try {
+    for (const path of ["", ".", `${delimiter}`]) {
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, encoding: "utf8", env: { ...process.env, PATH: path } });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), "false", `PATH=${JSON.stringify(path)}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hasCommand skips a directory of that name on PATH", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agent-config-stub-"));
+  try {
+    mkdirSync(join(dir, "agent-config-stub-dir"));
+    assert.equal(withPath(dir, () => hasCommand("agent-config-stub-dir")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 const gitIn = (dir, ...args) => {
   const result = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd: dir, encoding: "utf8", env: cleanGitEnv() });
@@ -94,4 +146,13 @@ test("gitPull acts on the clone even when a hook's GIT_DIR points elsewhere", ()
       rmSync(other, { recursive: true, force: true });
     }
   });
+});
+
+test("hasCommand accepts a PATH entry wrapped in double quotes", () => {
+  const dir = stubDir("agent-config-quoted-cmd");
+  try {
+    assert.equal(withPath(`"${dir}"`, () => hasCommand("agent-config-quoted-cmd")), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

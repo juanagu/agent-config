@@ -51,17 +51,17 @@ async function installEverywhere(flags) {
   // The file the guard and the mode nudge read, which an override of their home moves.
   await setMachineMode(flags.home ?? modeHome(), flags);
   const failed = flags.skipSkills ? [] : await installSkills(prompter, home, installed);
-  checkGitIdentity(home);
+  const identityWarning = checkGitIdentity(home);
   prompter.save();
-  // Last, whatever the outcome: a warning before the pull is easily lost above the installer's output.
-  const branchWarning = offDefaultBranchWarning(repoDir);
+  // Last, whatever the outcome: a warning printed earlier is easily lost above the installer's output.
+  const warnings = [identityWarning, offDefaultBranchWarning(repoDir)].filter(Boolean);
   if (failed.length) {
     console.error(`Failed to install: ${failed.join(", ")}`);
-    if (branchWarning) console.warn(branchWarning);
+    for (const warning of warnings) console.warn(warning);
     return 1;
   }
   console.log("Start a new session in each tool to pick up the config.");
-  if (branchWarning) console.warn(branchWarning);
+  for (const warning of warnings) console.warn(warning);
   return 0;
 }
 
