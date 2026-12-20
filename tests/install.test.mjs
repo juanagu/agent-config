@@ -372,7 +372,7 @@ test("an existing settings.json that already has the hook, the mode nudge and at
   assert.equal(readFileSync(join(claude, "settings.json"), "utf8"), before);
 });
 
-test("a git-guard entry from the old claude-code-config install is re-pointed at this clone, and its matcher kept", (t) => {
+test("a git-guard entry from the old claude-code-config install is re-pointed at this clone, and its shell-only matcher widened to MCP tools", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);
   const claude = join(home, ".claude");
@@ -386,7 +386,7 @@ test("a git-guard entry from the old claude-code-config install is re-pointed at
   const settings = readJson(join(claude, "settings.json"));
   assert.equal(settings.model, "opus");
   assert.deepEqual(hookCommands(settings), [guardCommand(clone, "claude"), "rtk hook claude"]);
-  assert.equal(settings.hooks.PreToolUse[0].matcher, "Bash|PowerShell");
+  assert.equal(settings.hooks.PreToolUse[0].matcher, "Bash|PowerShell|mcp__.*");
   assert.match(result.stdout, /Updated .*settings\.json/);
 });
 
@@ -682,6 +682,32 @@ test("a Cursor guard entry loses the git-and-gh-only matcher it was installed wi
   writeJson(file, { version: 1, hooks: { beforeShellExecution: [entry("git")] } });
   assert.equal(global(clone, home, "--tool", "cursor").status, 0);
   assert.equal(readJson(file).hooks.beforeShellExecution[0].matcher, "git", "a matcher the user chose is theirs");
+});
+
+test("a Cursor install that predates the MCP hook gets beforeMCPExecution, and keeps its own", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const file = join(home, ".cursor", "hooks.json");
+  mkdirSync(join(home, ".cursor"));
+  const old = { command: 'node "C:/old/.agents/hooks/git-guard/git-guard.mjs" --tool cursor', timeout: 15 };
+  writeJson(file, { version: 1, hooks: { beforeShellExecution: [old] } });
+  assert.equal(global(clone, home, "--tool", "cursor").status, 0);
+  assert.deepEqual(readJson(file).hooks.beforeMCPExecution, [{ command: guardCommand(clone, "cursor"), timeout: 30 }]);
+});
+
+test("a Cursor user's own beforeMCPExecution hook keeps its place and the guard is appended", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const file = join(home, ".cursor", "hooks.json");
+  mkdirSync(join(home, ".cursor"));
+  const old = { command: 'node "C:/old/.agents/hooks/git-guard/git-guard.mjs" --tool cursor', timeout: 15 };
+  const own = { command: "node my-audit.js" };
+  writeJson(file, { version: 1, hooks: { beforeShellExecution: [old], beforeMCPExecution: [own] } });
+  assert.equal(global(clone, home, "--tool", "cursor").status, 0);
+  const guard = { command: guardCommand(clone, "cursor"), timeout: 30 };
+  assert.deepEqual(readJson(file).hooks.beforeMCPExecution, [own, guard]);
+  assert.equal(global(clone, home, "--tool", "cursor").status, 0);
+  assert.deepEqual(readJson(file).hooks.beforeMCPExecution, [own, guard], "a second run adds nothing");
 });
 
 test("Copilot gets a copy of AGENTS.md that follows the clone until the user edits it, the agents and skills, and its hook file", (t) => {

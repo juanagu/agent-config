@@ -29,7 +29,7 @@ Then start a new session: hooks and agents are read at session start.
 | Standards | `CLAUDE.md` → `@AGENTS.md` | Claude Code v2.1.277+ also reads `AGENTS.md` on its own when no `CLAUDE.md` exists; the import makes both cases identical. |
 | Agents | `.claude/agents/*.md` | `model: opus` for judgment-tier agents, `sonnet` for implementation; `tools`, `effort` and `color` set. Run `/agents` to list them. |
 | Skills | `.claude/skills/*/SKILL.md` | Generated copies of `.agents/skills/`. Type `/` to see them. |
-| Git guard | `.claude/settings.json` → `hooks.PreToolUse` | Matches `Bash|PowerShell`; blocks with exit 2 and the reason on stderr. `/hooks` shows it. |
+| Git guard | `.claude/settings.json` → `hooks.PreToolUse` | Matches `Bash|PowerShell|mcp__.*` (the MCP part is the protected-database rule, which picks its tools by name from `git-guard.json`); blocks with exit 2 and the reason on stderr. `/hooks` shows it. |
 | Disk-space nudge | `~/.claude/settings.json` → `hooks.SessionStart` (global install only) | Matcher `startup`. Prints one line telling Claude to report the free space, run the `docker-reclaim` skill's report and prune only if Docker's images or build cache are the cause, when the home drive, or the drive holding a Docker Desktop disk image moved off it (read from Docker Desktop's settings file on Windows, macOS and Linux), has under 20 GB free (`AGENT_CONFIG_DISK_MIN_GB` changes it), nothing otherwise; also reads the last-docker-prune stamp (`AGENT_CONFIG_DOCKER_PRUNE_STAMP` changes its path) for the date shown in its text; it never silences the nudge. |
 | Dependency-audit nudge | `~/.claude/settings.json` → `hooks.SessionStart` (global install only) | Matcher `startup`. Prints one line telling Claude to run `/dependency-audit` when the last run is missing or a week old, nothing otherwise; never fails or touches the network. |
 | Mode nudge | `~/.claude/settings.json` → `hooks.SessionStart` (global install only) | Matcher `startup|clear|compact`, so a cleared or compacted context hears it again. Names the project's mode when it is poc or enterprise (reading `.agents/mode.json` as committed on trunk), says a mode file is broken or a change to it is not on trunk yet; nothing for startup. Finds the project from the payload's `cwd`, then `CLAUDE_PROJECT_DIR`. |
@@ -45,6 +45,7 @@ Then start a new session: hooks and agents are read at session start.
   { "protectedCheckouts": ["C:/Users/me/Projects/my-app"] }
   ```
 
+- **Protected databases**: list each production Cloudflare D1 database under `protectedDatabases` in the same file (`docs/git-guard.md`).
 - **Protected environments**: declare each hosting CLI under `protectedEnvironments` in the same file (`docs/git-guard.md`). For a connector to the same provider, deny the whole server in `~/.claude/settings.json`, reads included, since its reads can return secrets: `"permissions": { "deny": ["mcp__<server>"] }`. `/mcp` shows the server's name.
 
 ## Library docs

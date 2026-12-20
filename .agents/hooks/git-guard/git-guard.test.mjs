@@ -119,6 +119,10 @@ describe("trunk protection (any repo)", () => {
     assert.deepEqual(unknownShellReadings("linux"), ["bash"]);
   });
   describe("when the tool does not say which shell runs", () => {
+    it("cursor: a beforeShellExecution payload that also carries tool_name still goes through the shell rules", () => {
+      const payload = { hook_event_name: "beforeShellExecution", command: "git push origin main", tool_name: "Shell", cwd: plainRepo };
+      onBranch(plainRepo, () => assert.match(runRaw(payload, "cursor").stdout, /deny/));
+    });
     const viaCursor = (command, cwd) => runRaw({ command, cwd }, "cursor");
     const viaAntigravity = (command, cwd) => runRaw({ toolCall: { name: "run_command", args: { CommandLine: command, Cwd: cwd } } }, "antigravity");
     for (const [tool, via] of [["cursor", viaCursor], ["antigravity", viaAntigravity]]) {

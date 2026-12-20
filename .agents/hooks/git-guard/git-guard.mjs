@@ -20,6 +20,11 @@
 //     worktrees and sessions, so only a tagged entry applied by hash is safe
 //   - no deploy or infrastructure CLI declared under protectedEnvironments in the same file acting on a
 //     protected environment, or naming none, outside its read-only subcommands (environments.mjs)
+//   - no `wrangler d1` call reaching the remote of a database listed under protectedDatabases (by name,
+//     id, or its binding under a protected --env; --local and --preview stay allowed), and no
+//     `npm|pnpm|yarn|bun run` of a script listed there as production-only (databases.mjs)
+//   - no Cloudflare MCP tool call whose input mentions such a database (database-mcp.mjs; Claude Code and
+//     Cursor, the tools whose hooks see MCP calls)
 // The decision (`check`) is tool-agnostic; adapters.mjs holds each tool's payload and deny shape.
 // Any error in the hook itself fails open.
 import { execFileSync } from "node:child_process";
@@ -28,6 +33,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ADAPTERS } from "./adapters.mjs";
 import { CONFIG_HINT, readConfig } from "./config.mjs";
+import { mcpDatabaseReason } from "./database-mcp.mjs";
+import { databaseReason, loadDatabaseRules } from "./databases.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
 import { pathKey } from "./path-key.mjs";
 import {
@@ -376,6 +383,8 @@ function checkAs(command, cwd, shell) {
   const config = readConfig();
   const environment = environmentReason(command, loadEnvironmentRules(config), shell);
   if (environment) return environment;
+  const database = databaseReason(command, loadDatabaseRules(config), shell);
+  if (database) return database;
   if (!/\b(git|gh)\b/.test(foldContinuations(command, shell))) return null;
   const state = { config, served: null, branches: new Map() };
   const dirs = newDirectoryState(cwd);
@@ -406,7 +415,7 @@ function main() {
     modes?.setDeadline(MODE_BUDGET_MS);
     const call = adapter.read(JSON.parse(readFileSync(0, "utf8")));
     if (!call) return 0;
-    reason = check(call.command, call.cwd ?? process.cwd(), call.shell);
+    reason = call.mcp ? mcpDatabaseReason(call.mcp.name, call.mcp.input, readConfig(), call.mcp.hints) : check(call.command, call.cwd ?? process.cwd(), call.shell);
   } catch {
     return 0;
   }
