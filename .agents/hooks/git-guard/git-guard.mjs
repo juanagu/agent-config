@@ -392,7 +392,7 @@ function checkAs(command, cwd, shell) {
   const state = { config, served: null, branches: new Map() };
   const dirs = newDirectoryState(cwd);
   for (const segment of splitSegments(command, shell)) {
-    const toks = tokens(segment);
+    const toks = tokens(segment, shell);
     if (moveDirectory(dirs, toks)) continue;
     const parsed = parseGit(toks) ?? parseGh(toks);
     if (!parsed) continue;

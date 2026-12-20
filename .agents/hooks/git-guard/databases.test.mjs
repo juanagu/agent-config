@@ -134,6 +134,23 @@ describe("wrangler d1 on a protected database's remote", () => {
       writeConfig({ protectedDatabases: [ENTRY] });
     }
   });
+  it("reads the environment as unknown or default-or-inherited when the line may change CLOUDFLARE_ENV", () => {
+    const rulesFor = (environments) => loadDatabaseRules({ protectedDatabases: [{ ...ENTRY, environments }] });
+    const run = (command, rules, env, shellName = "bash") => databaseReason(command, rules, shellName, env);
+    const staging = { CLOUDFLARE_ENV: "staging" };
+    const onlyProduction = rulesFor(["production"]);
+    const onlyDefault = rulesFor(["default"]);
+    const d1 = "wrangler d1 execute DB --remote --command x";
+    assert.ok(run(`export CLOUDFLARE_ENV=production; ${d1}`, onlyProduction, staging));
+    assert.ok(run(`unset CLOUDFLARE_ENV; ${d1}`, onlyDefault, staging));
+    assert.ok(run(`env -u CLOUDFLARE_ENV ${d1}`, onlyDefault, staging));
+    assert.ok(run(`env -i ${d1}`, onlyDefault, staging));
+    assert.ok(run(`$env:CLOUDFLARE_ENV = "production"; ${d1}`, onlyProduction, staging, "powershell"));
+    assert.ok(run(d1, onlyDefault, staging));
+    assert.equal(run(d1, onlyProduction, staging), null);
+    assert.equal(run(`CLOUDFLARE_ENV=staging ${d1}`, onlyProduction, { CLOUDFLARE_ENV: "production" }), null);
+    assert.equal(run(`env -i ${d1}`, onlyProduction, staging), null);
+  });
   it("takes an injected environment in place of process.env", () => {
     const rules = loadDatabaseRules({ protectedDatabases: [{ ...ENTRY, environments: ["production"] }] });
     assert.ok(databaseReason("wrangler d1 execute DB --remote", rules, "bash", { CLOUDFLARE_ENV: "production" }));

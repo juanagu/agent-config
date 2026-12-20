@@ -56,84 +56,167 @@ function hereStringEnd(command, from) {
   return found ? found.index + found[0].length : command.length;
 }
 
-// Splits on shell separators outside quotes, and skips heredoc bodies (a commit message is not a command).
-// A continuation is joined here, where quotes, escapes and heredoc bodies are known: not inside single
-// quotes or a heredoc body, and not after an escaped backslash.
-export function splitSegments(command, shell = "bash") {
-  const segments = [];
-  let current = "";
-  // The segment with every `<` inside quotes blanked, so only a heredoc opener the shell sees is found.
-  let unquoted = "";
-  let quote = null;
-  // Where the last unescaped `$` sat, so `$'` opens an ANSI-C string only when its `$` is the shell's.
-  let dollarAt = -2;
-  let i = 0;
-  const powershell = shell === "powershell";
-  while (i < command.length) {
-    const ch = command[i];
-    const literal = quote === "'" || (quote === ANSI_C && powershell);
-    const skipped = literal ? 0 : continuation(command, i, shell);
-    const hereEnd = powershell && !quote && ch === "@" ? hereStringEnd(command, i) : -1;
-    if (skipped) {
-      if (powershell) current += " ";
-      i += skipped;
-    } else if (hereEnd >= 0) {
-      current += command.slice(i, hereEnd);
-      unquoted += " ";
-      i = hereEnd;
-    } else if (ch === "`" && powershell && quote !== "'" && i + 1 < command.length) {
-      current += ch + command[i + 1];
-      unquoted += ch + (command[i + 1] === "<" ? " " : command[i + 1]);
-      i += 2;
-    } else if (ch === "\\" && !powershell && quote !== "'" && i + 1 < command.length) {
-      current += ch + command[i + 1];
-      unquoted += ch + (command[i + 1] === "<" ? " " : command[i + 1]);
-      i += 2;
-    } else if (quote) {
-      if (ch === (quote === ANSI_C ? "'" : quote)) quote = null;
-      current += ch;
-      unquoted += ch === "<" ? " " : ch;
-      i++;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch === "'" && !powershell && dollarAt === i - 1 ? ANSI_C : ch;
-      current += ch;
-      unquoted += ch;
-      i++;
-    } else if (ch === "\n" && HEREDOC_START.test(unquoted)) {
-      const [, indented, delimiter] = unquoted.match(HEREDOC_START);
-      segments.push(current);
-      current = "";
-      unquoted = "";
-      i = heredocEnd(command, i, delimiter, indented === "-");
-    } else if (ch === "\n" || ch === ";" || ch === "|" || command.startsWith("&&", i)) {
-      segments.push(current);
-      current = "";
-      unquoted = "";
-      i += command.startsWith("&&", i) || command.startsWith("||", i) ? 2 : 1;
-    } else {
-      if (ch === "$") dollarAt = i;
-      current += ch;
-      unquoted += ch;
-      i++;
-    }
-  }
-  segments.push(current);
-  return segments.map((s) => s.trim()).filter(Boolean);
+// A here-string opens only where a PowerShell token starts; `x@'` is a word that ends in `@'`.
+const HERE_STRING_PREDECESSOR = /[\s=(,;|]/;
+const startsToken = (command, i) => i === 0 || HERE_STRING_PREDECESSOR.test(command[i - 1]);
+
+// The scanner's state. `unquoted` is the segment with every `<` inside quotes blanked, so only a heredoc
+// opener the shell sees is found; `dollarAt` is where the last `$` that did not complete a `$$` pair sat, so
+// `$'` opens an ANSI-C string only when its `$` is the shell's own.
+function newScan(command, shell) {
+  return { command, shell, powershell: shell === "powershell", segments: [], current: "", unquoted: "", quote: null, dollarAt: -2, i: 0, ch: "" };
 }
 
-// Splits a segment into words as the shell would: whitespace separates outside quotes, and a quote pair
-// anywhere in a word is removed (`m''ain` is `main`). A quote with no partner stays, so the word still
-// holds it; backslashes and backticks stay too, since a Windows path needs them (see holdsEscape).
-export function tokens(segment) {
+function take(s, text, seen = text) {
+  s.current += text;
+  s.unquoted += seen;
+  s.i += text.length;
+}
+
+function endSegment(s, next) {
+  s.segments.push(s.current);
+  s.current = "";
+  s.unquoted = "";
+  s.i = next;
+}
+
+// A continuation is joined here, where quotes and escapes are known: not inside single quotes.
+function scanContinuation(s) {
+  const skipped = s.quote === "'" ? 0 : continuation(s.command, s.i, s.shell);
+  if (!skipped) return false;
+  if (s.powershell) s.current += " ";
+  s.i += skipped;
+  return true;
+}
+
+function scanHereString(s) {
+  if (!s.powershell || s.quote || s.ch !== "@" || !startsToken(s.command, s.i)) return false;
+  const end = hereStringEnd(s.command, s.i);
+  if (end < 0) return false;
+  s.current += s.command.slice(s.i, end);
+  s.unquoted += " ";
+  s.i = end;
+  return true;
+}
+
+// An escaped character is never a quote, a separator or a `<`: bash's backslash, PowerShell's backtick.
+function scanEscape(s) {
+  const mark = s.powershell ? "`" : "\\";
+  if (s.ch !== mark || s.quote === "'" || s.i + 1 >= s.command.length) return false;
+  const next = s.command[s.i + 1];
+  take(s, mark + next, mark + (next === "<" ? " " : next));
+  return true;
+}
+
+function scanInsideQuote(s) {
+  if (!s.quote) return false;
+  if (s.ch === (s.quote === ANSI_C ? "'" : s.quote)) s.quote = null;
+  take(s, s.ch, s.ch === "<" ? " " : s.ch);
+  return true;
+}
+
+function scanQuoteOpen(s) {
+  if (s.ch !== '"' && s.ch !== "'") return false;
+  s.quote = s.ch === "'" && !s.powershell && s.dollarAt === s.i - 1 ? ANSI_C : s.ch;
+  take(s, s.ch);
+  return true;
+}
+
+function scanHeredoc(s) {
+  if (s.ch !== "\n" || !HEREDOC_START.test(s.unquoted)) return false;
+  const [, indented, delimiter] = s.unquoted.match(HEREDOC_START);
+  endSegment(s, heredocEnd(s.command, s.i, delimiter, indented === "-"));
+  return true;
+}
+
+function scanSeparator(s) {
+  const double = s.command.startsWith("&&", s.i) || s.command.startsWith("||", s.i);
+  if (s.ch !== "\n" && s.ch !== ";" && s.ch !== "|" && !double) return false;
+  endSegment(s, s.i + (double ? 2 : 1));
+  return true;
+}
+
+// A `$` right after another recorded `$` completes `$$` (the PID), so neither can open `$'`.
+function scanPlain(s) {
+  if (s.ch === "$") s.dollarAt = s.dollarAt === s.i - 1 ? -2 : s.i;
+  take(s, s.ch);
+  return true;
+}
+
+const SCAN_STEPS = [scanContinuation, scanHereString, scanEscape, scanInsideQuote, scanQuoteOpen, scanHeredoc, scanSeparator, scanPlain];
+
+// Splits on shell separators outside quotes, and skips heredoc bodies (a commit message is not a command).
+export function splitSegments(command, shell = "bash") {
+  const s = newScan(command, shell);
+  while (s.i < command.length) {
+    s.ch = command[s.i];
+    SCAN_STEPS.find((step) => step(s));
+  }
+  s.segments.push(s.current);
+  return s.segments.map((seg) => seg.trim()).filter(Boolean);
+}
+
+// Where a quote opened at `from` closes, skipping escaped characters (bash's backslash, PowerShell's
+// backtick; a PowerShell backslash is a path separator), or -1 when it never does.
+function closingQuote(segment, from, quote, mark) {
+  for (let j = from + 1; j < segment.length; j++) {
+    if (segment[j] === quote) return j;
+    if (segment[j] === mark && quote !== "'") j++;
+  }
+  return -1;
+}
+
+const BASH_DOUBLE_ESCAPES = new Set(['"', "\\", "$", "`"]);
+
+// What the shell makes of a quoted body: single quotes are literal, double quotes drop the escape mark
+// before the characters it can escape (PowerShell: any), and `$'…'` decodes `\'` and `\\`.
+function unescapeBody(body, kind, powershell) {
+  if (kind === "'") return body;
+  const mark = powershell ? "`" : "\\";
+  const allowed = kind === ANSI_C ? new Set(["'", "\\"]) : BASH_DOUBLE_ESCAPES;
+  let out = "";
+  for (let j = 0; j < body.length; j++) {
+    const escapes = body[j] === mark && j + 1 < body.length && (powershell || allowed.has(body[j + 1]));
+    out += escapes ? body[++j] : body[j];
+  }
+  return out;
+}
+
+// The quoted word opening at `i` (a `$` before the quote is dropped in bash), or null when the quote has no
+// partner and stays in the word.
+function readQuoted(segment, i, powershell) {
+  const dollar = !powershell && segment[i] === "$" && /['"]/.test(segment[i + 1] ?? "");
+  const open = dollar ? i + 1 : i;
+  const quote = segment[open];
+  if (quote !== '"' && quote !== "'") return null;
+  const close = closingQuote(segment, open, quote, powershell ? "`" : "\\");
+  if (close < 0) return null;
+  const kind = dollar && quote === "'" ? ANSI_C : quote;
+  return { text: unescapeBody(segment.slice(open + 1, close), kind, powershell), next: close + 1 };
+}
+
+// Splits a segment into words as the shell would: whitespace separates outside quotes; a quote pair anywhere
+// in a word is removed (`m''ain` is `main`); outside single quotes a bash backslash or PowerShell backtick
+// is an escape and goes, keeping the next character literal (`pu\sh` is `push`). A quote with no partner
+// stays in the word, and a PowerShell backslash stays, since a Windows path needs it (see holdsEscape).
+export function tokens(segment, shell = "bash") {
+  const powershell = shell === "powershell";
+  const mark = powershell ? "`" : "\\";
   const words = [];
   let word = null;
   let i = 0;
   while (i < segment.length) {
     const ch = segment[i];
-    const close = ch === '"' || ch === "'" ? segment.indexOf(ch, i + 1) : -1;
-    if (close >= 0) {
-      word = (word ?? "") + segment.slice(i + 1, close);
-      i = close + 1;
+    const quoted = readQuoted(segment, i, powershell);
+    if (quoted) {
+      word = (word ?? "") + quoted.text;
+      i = quoted.next;
+    } else if (!powershell && ch === "$" && segment[i + 1] === "$") {
+      word = (word ?? "") + "$$";
+      i += 2;
+    } else if (ch === mark && i + 1 < segment.length) {
+      word = (word ?? "") + segment[i + 1];
+      i += 2;
     } else if (/\s/.test(ch)) {
       if (word !== null) words.push(word);
       word = null;

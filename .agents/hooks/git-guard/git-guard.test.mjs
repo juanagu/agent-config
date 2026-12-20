@@ -276,6 +276,44 @@ describe("quoting and escaping forms that hide a command or trunk", () => {
     blocked("echo $'a\\'b; c'; git push --force origin main", plainRepo);
     allowed("echo $'it\\'s; git push --force origin main'", plainRepo);
   });
+  it("reads an escaped quote as a literal character, not a quote pair", () => {
+    onBranch(plainRepo, () => {
+      blocked('git push --force --push-option=\\" origin main --push-option=\\"', plainRepo);
+      blocked("git push --force --push-option=\\' origin main --push-option=\\'", plainRepo);
+      blocked('git push --force --push-option=`" origin main --push-option=`"', plainRepo, "PowerShell");
+    });
+  });
+  it("removes escapes from subcommands, flags and branches", () => {
+    blocked("git pu\\sh -f origin main", plainRepo);
+    blocked("git push -\\f origin main", plainRepo);
+    blocked("git pu`sh -f origin main", plainRepo, "PowerShell");
+    blocked("git push -`f origin main", plainRepo, "PowerShell");
+  });
+  it("reads $'main' and $\"main\" as main", () => {
+    blocked("git push -f origin $'main'", plainRepo);
+    blocked('git push -f origin $"main"', plainRepo);
+    blocked("git push -f origin $'ma\\'in'", plainRepo);
+    blocked("git push -f origin $'ma\\\\in'", plainRepo);
+  });
+  it("does not let the PID before a quote open an ANSI-C string", () => {
+    blocked("echo $$'\\'; git push --force origin main", plainRepo);
+    blocked("echo $$$'a'; git push --force origin main", plainRepo);
+  });
+  it("opens a PowerShell here-string only at the start of a token", () => {
+    blocked("echo x@'\n'; git push --force origin main", plainRepo, "PowerShell");
+    blocked('echo x@"\n"; git push --force origin main', plainRepo, "PowerShell");
+  });
+  it("keeps escaped, quoted and Windows-path commands allowed", () => {
+    allowed('git commit -m "it\'s \\"q\\" C:\\\\repo `x` back\\\\slash" --allow-empty', home);
+    allowed("git push origin feat/x", plainRepo);
+    allowed("git push -f origin $'feat/x'", plainRepo);
+    allowed("echo $$; git push origin feat/x", plainRepo);
+    allowed("git push --push-option=\\\" origin feat/x", plainRepo);
+    allowed("git -C C:\\repo push origin feat/x", plainRepo, "PowerShell");
+    allowed("Set-Location C:\\repo; git push -f origin feat/x", plainRepo, "PowerShell");
+    allowed("git commit -m 'C:\\repo `x`' --allow-empty", home, "PowerShell");
+    allowed("echo x@'; git push origin feat/x", plainRepo, "PowerShell");
+  });
   it("keeps common commands allowed", () => {
     allowed('git commit -m "fix: ma\\in, it\'s `x` and m\'\'ain" --allow-empty', home);
     allowed("git commit -m \"say \\\"hi\\\"\" --allow-empty", home);
