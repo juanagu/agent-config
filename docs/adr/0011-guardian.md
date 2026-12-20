@@ -8,6 +8,7 @@ The user wants a session, started in a project, that picks up issues and fixes t
 
 ## Decision
 
+- A `guardian-setup` skill sets it up with the user: the config from a channel link, the labels, the MCP install, and a PR per repo whose grant should change, which the user merges. It is apart from `guardian` because the loop reloads its skill every round, and setup is needed once.
 - A `guardian` skill, run with `/loop /guardian` in the folder that holds a project's clones. Each run is one round: support first, then one issue, then replies in the threads its issues came from.
 - Its config is `.agents/guardian.json` in that folder: the repos, the label that marks an issue ready, and the support provider (`slack`, `teams` or `none`) with its channel ids. Ids aren't secrets. One session watches several repos, because one support channel serves a company's whole product.
 - Chat services are reached only through their MCP servers: Slack's own (`mcp.slack.com`), and for Teams Microsoft's own (Work IQ Teams) when the tenant has it, else a community server the user picks. The skill checks the tools are connected and walks the user through installing the missing one; the MCP client keeps the tokens in the keychain, so none passes through the chat.

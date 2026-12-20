@@ -1,6 +1,6 @@
 ---
 name: "guardian"
-description: "Runs a guardian session over a set of repos: each round it answers support messages from a Slack or Microsoft Teams channel (through that service's MCP server) in their thread, turns bug reports and requests into GitHub issues that wait for triage, fixes the issues a maintainer labelled agent-ready as reviewed PRs (merged where the repo grants merge autonomy, left for a human in enterprise mode), and reports back in the thread the request came from. Checks its setup first and guides the user to install the MCP server it lacks. Trigger when the user starts a guardian session (`/loop /guardian`) or asks to watch repos and a support channel. Not for fixing one named issue (the feature pipeline), opening one PR (open-pr), a review loop (merge-gate) or answering PR review comments (resolve-pr-comments)."
+description: "Runs a guardian session over a set of repos: each round it answers support messages from a Slack or Microsoft Teams channel (through that service's MCP server) in their thread, turns bug reports and requests into GitHub issues that wait for triage, fixes the issues a maintainer labelled agent-ready as reviewed PRs (merged where the repo grants merge autonomy, left for a human in enterprise mode), and reports back in the thread the request came from. Checks its setup first and hands what is missing to guardian-setup. Trigger when the user starts a guardian session (`/loop /guardian`) or asks to watch repos and a support channel. Not for setting it up or changing its config (guardian-setup), fixing one named issue (the feature pipeline), opening one PR (open-pr), a review loop (merge-gate) or answering PR review comments (resolve-pr-comments)."
 ---
 
 # Guardian
@@ -28,27 +28,14 @@ Round state goes in `~/.config/agent-config/guardian/<config folder name>.json`,
 
 ## First round: check the setup
 
-Stop and tell the user what is missing, one step at a time, before anything else:
+Before anything else, check what a round needs; when any of it is missing, stop and offer to run the `guardian-setup` skill, which writes the config, creates the labels, installs the MCP server and opens the merge-autonomy PRs with the user:
 
-1. **The config** exists and parses, and every repo it names is a clone with an `origin` that `gh` can reach (`gh repo view`). The labels it uses exist in each repo, created where missing (`gh label create`): the ready label, `guardian:working`, `needs-user` and `needs-triage`. When `support.external` is missing, ask the user whether the channel is shared outside the company and write the answer into the config.
-2. **The MCP server for the provider** is connected in this session: its tools are in your tool list (Slack's: read a channel, read a thread, send a message, add a reaction; Teams': list channel messages, reply to a message). When they are not, say which server is missing and walk the user through installing it (below). The session can run issues only meanwhile, if the user says so; support waits.
-3. **A test read**: read the channel's latest message once. A permission error means the app or sign-in lacks a scope: say which.
+1. **The config** exists, parses and holds every key above, and every repo it names is a clone with an `origin` that `gh` can reach (`gh repo view`).
+2. **The labels** it uses exist in each repo: the ready label, `guardian:working`, `needs-user` and `needs-triage`.
+3. **The MCP server for the provider** is connected in this session: its tools are in your tool list (Slack's: read a channel, read a thread, send a message, add a reaction; Teams': list channel messages, reply to a message). Without it, the session can run issues only, if the user says so; support waits.
+4. **A test read**: read the channel's latest message once. A permission error means the app or sign-in lacks a scope: say which.
 
-### Installing the Slack MCP server
-
-Slack's own server, `https://mcp.slack.com/mcp`, works through an app of the workspace's own (internal), with OAuth: <https://docs.slack.dev/ai/slack-mcp-server>.
-
-1. The user creates the app in the workspace (api.slack.com/apps), with the redirect URL and user scopes Slack's page lists for the MCP server (reading channels and threads, sending messages, reactions), and an admin approves it where the workspace requires that.
-2. The user runs, in their own terminal (Claude Code; other tools add a remote MCP server in their own settings): `claude mcp add --transport http --callback-port 8080 --client-id <the app's client id> --client-secret slack https://mcp.slack.com/mcp`. The client secret is asked for with hidden input and kept in the system keychain: never ask for it, or any token, in the chat.
-3. `/mcp` (or `claude mcp login slack`) signs in through the browser, then a new session loads the tools.
-
-The server acts with the user's own token: the guardian's replies appear in Slack as the user. Say so before the first one.
-
-### Installing a Teams MCP server
-
-1. **Microsoft's own first**: Work IQ Teams, in preview, which the tenant enables and which depends on its Copilot licensing: <https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-teams-tools>. The tenant admin turns it on; the user adds it to their tool and signs in.
-2. **Otherwise a community server over Microsoft Graph, chosen by the user**, never by you: it holds a token that reads channel messages (`ChannelMessage.Read.All`, which needs an admin's consent) and sends them (`ChannelMessage.Send`). Name what it would be able to read, and let the user decide.
-3. A new session loads the tools; check them as in step 2 above.
+The server acts with the user's own token, so the guardian's replies appear in the channel as the user: say so before the first one. Never ask for a token or secret in the chat.
 
 ## Each round
 
