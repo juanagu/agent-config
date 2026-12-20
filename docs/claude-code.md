@@ -49,7 +49,7 @@ Then start a new session: hooks and agents are read at session start.
 
 ## Library docs
 
-The standards send an agent to current library docs before it codes against an API that may have moved. Context7 serves them as an MCP server. The global install offers it (no by default, since queries leave the machine; `--context7` or `--yes` accepts): it registers the server user-scoped over its remote endpoint (no local `npx`) and adds `mcp__context7__*` to the allow list in `~/.claude/settings.json`. With the server already there, it offers the allow rule alone, yes by default. Without the `claude` CLI on PATH, or with `--home` naming a directory other than your home, it prints the command instead:
+The standards send an agent to current library docs before it codes against an API that may have moved. Context7 serves them as an MCP server. The global install offers it (no by default, since queries leave the machine; `--context7` or `--yes` accepts): it registers the server user-scoped over its remote endpoint (no local `npx`) and adds `mcp__context7__*` to the allow list in `~/.claude/settings.json`. With the server already there (user scope in the active `.claude.json`, or the enabled plugin, whose rule is `mcp__plugin_context7_context7`), it offers the allow rule alone, yes by default; a server in one project's `.mcp.json` or local scope does not count, so the user-scoped one is still offered. The two questions are answered separately and kept separately, and `--no-context7` declines both. Without the `claude` CLI on PATH, or with `--home` naming a directory other than your home, it prints the command instead:
 
 ```sh
 claude mcp add --scope user --transport http context7 https://mcp.context7.com/mcp

@@ -188,6 +188,60 @@ test("gitPull on a detached HEAD checks the pinned ref out again, and without a 
   });
 });
 
+test("gitPull and offDefaultBranchWarning act on the clone even when a hook's GIT_DIR points elsewhere", () => {
+  withClone((clone) => {
+    const other = mkdtempSync(join(tmpdir(), "agent-config-other-"));
+    try {
+      gitIn(other, "init", "-q");
+      gitIn(clone, "switch", "-q", "-c", "feat/x");
+      const call = "import { gitPull, offDefaultBranchWarning } from " + JSON.stringify(envModule) + ";" +
+        "console.log(offDefaultBranchWarning(" + JSON.stringify(clone) + ")); gitPull(" + JSON.stringify(clone) + ");";
+      const env = { ...cleanGitEnv(), GIT_DIR: join(other, ".git") };
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", call], { encoding: "utf8", env });
+      assert.match(result.stdout, /on branch feat\/x, not main/, "the warning reads the clone, not GIT_DIR's repository");
+      assert.match(result.stderr, /git pull --ff-only failed|no tracking/, "the pull ran in the clone, which has no upstream for feat/x");
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+});
+
+test("gitPull on a detached clone pinned to a branch fast-forwards the local branch", () => {
+  withClone((clone) => {
+    const origin = join(clone, "..", "origin");
+    gitIn(clone, "checkout", "-q", "--detach");
+    writeFileSync(join(origin, "b.txt"), "y");
+    gitIn(origin, "add", "b.txt");
+    gitIn(origin, "commit", "-q", "-m", "moved");
+    const result = gitPullIn(clone, "main");
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(existsSync(join(clone, "b.txt")), "the stale local tip was pulled, not just checked out");
+  });
+});
+
+test("gitPull refuses a detached clone mid-bisect, mid-merge, or whose commits the pinned ref would leave behind", () => {
+  withClone((clone) => {
+    const origin = join(clone, "..", "origin");
+    gitIn(origin, "tag", "v1");
+    gitIn(clone, "fetch", "-q", "--tags", "origin");
+    gitIn(clone, "checkout", "-q", "v1");
+
+    writeFileSync(join(clone, ".git", "BISECT_LOG"), "");
+    const bisecting = gitPullIn(clone, "v1");
+    assert.equal(bisecting.status, 3);
+    assert.match(bisecting.stderr, /middle of a bisect/);
+    rmSync(join(clone, ".git", "BISECT_LOG"));
+
+    writeFileSync(join(clone, "mine.txt"), "work");
+    gitIn(clone, "add", "mine.txt");
+    gitIn(clone, "commit", "-q", "-m", "detached work");
+    const orphaning = gitPullIn(clone, "v1");
+    assert.equal(orphaning.status, 3);
+    assert.match(orphaning.stderr, /not part of v1: updating would leave its commits behind/);
+    assert.ok(existsSync(join(clone, "mine.txt")));
+  });
+});
+
 test("withoutGitLocalEnv drops what git lists as repository-local, and nothing else", () => {
   const env = withoutGitLocalEnv({ GIT_DIR: "/x", GIT_OBJECT_DIRECTORY: "/y", GIT_CONFIG_GLOBAL: "/g", PATH: "/bin" });
   assert.deepEqual(env, { GIT_CONFIG_GLOBAL: "/g", PATH: "/bin" });

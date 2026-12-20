@@ -494,14 +494,14 @@ test("explicit --rtk and --no-codegraph beat the defaults and are remembered, on
   const settings = readJson(join(claude, "settings.json"));
   assert.ok(hookCommands(settings).includes("rtk hook claude"));
   assert.equal(settings.permissions, undefined);
-  assert.deepEqual(answers(home), { rtk: true, codegraph: false, context7Rule: false });
+  assert.deepEqual(answers(home), { rtk: true, codegraph: false, context7: false, context7Rule: false });
 
   const fresh = freshDir(t);
   assert.equal(claudeHome(clone, fresh, "--no-rtk", "--no-codegraph", "--no-context7").status, 0);
   const created = readJson(join(fresh, ".claude", "settings.json"));
   assert.equal(created.permissions, undefined, "--no-codegraph and --no-context7 are honoured when settings.json is created");
   assert.deepEqual(hookCommands(created), [guardCommand(clone, "claude")]);
-  assert.deepEqual(answers(fresh), { rtk: false, codegraph: false, context7Rule: false });
+  assert.deepEqual(answers(fresh), { rtk: false, codegraph: false, context7: false, context7Rule: false });
 });
 
 // Every run here sets --home, so the server is never added for real: the installer prints the
@@ -571,7 +571,7 @@ test("a Context7 server already in ~/.claude.json gets only the allow rule, and 
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"], "a later no removes nothing");
 });
 
-test("a yes to the rule alone is not a yes to the server, and a no to the server is not a no to the rule", (t) => {
+test("a yes to the rule alone is not a yes to the server, and --no-context7 declines the server and the rule", (t) => {
   const { home, record, run } = stubClaudeAtRealHome(t);
   const claudeJson = join(home, ".claude.json");
   writeJson(claudeJson, { mcpServers: { context7: { type: "http" } } });
@@ -586,11 +586,20 @@ test("a yes to the rule alone is not a yes to the server, and a no to the server
   const other = stubClaudeAtRealHome(t);
   assert.equal(other.run("--no-context7").status, 0);
   assert.equal(answers(other.home).context7, false);
+  assert.equal(answers(other.home).context7Rule, false);
   writeJson(join(other.home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
   assert.equal(other.run().status, 0);
-  assert.deepEqual(readJson(join(other.home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
+  assert.equal(readJson(join(other.home, ".claude", "settings.json")).permissions, undefined, "no rule against the earlier no");
 });
 
+test("an earlier no saved before the rule had its own question still reads as a no to the rule", (t) => {
+  const { home, run } = stubClaudeAtRealHome(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(answersFile(home), { context7: false });
+  writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
+  assert.equal(run().status, 0);
+  assert.equal(readJson(join(home, ".claude", "settings.json")).permissions, undefined);
+});
 test("a failed claude mcp add writes no rule and keeps no yes, so the next run asks again", (t) => {
   const { home, run } = stubClaudeAtRealHome(t, 1);
   const first = run("--context7");

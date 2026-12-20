@@ -21,12 +21,15 @@ export async function offerContext7(current, prompter, flags, home) {
   if (allowed && found.state !== "absent") return false;
 
   const addsServer = found.state === "absent";
+  // Before this step asked two questions, one answer covered both: a no to the server is a no to the rule.
+  if (!addsServer && flags.context7 === null && !flags.yes && !flags.ask && prompter.earlier(RULE_KEY) === null && prompter.earlier(SERVER_KEY) === false) return false;
+  if (addsServer && found.scoped?.length) console.log(`Context7 is configured for one project only (${found.scoped.join(", ")}), so the user-scoped server is still offered.`);
   const key = addsServer ? SERVER_KEY : RULE_KEY;
   const question = addsServer
     ? "Add Context7, an MCP server for current library docs (no key needed), and allow its tools without a prompt?"
     : "Allow the Context7 MCP tools without a prompt?";
   const known = found.state === "server" || found.state === "plugin";
-  const add = flags.context7 !== null ? prompter.decide(key, flags.context7) : await prompter.confirm(key, question, known);
+  const add = flags.context7 !== null ? decideFlag(prompter, key, flags.context7) : await prompter.confirm(key, question, known);
   if (!add) return false;
 
   if (addsServer && !registerServer()) {
@@ -37,6 +40,15 @@ export async function offerContext7(current, prompter, flags, home) {
   if (allowed) return false;
   settings.addAllowRule(current, rule);
   return true;
+}
+
+// --no-context7 declines the server and the rule, whichever question is asked now.
+function decideFlag(prompter, key, value) {
+  if (!value) {
+    prompter.decide(SERVER_KEY, false);
+    prompter.decide(RULE_KEY, false);
+  }
+  return prompter.decide(key, value);
 }
 
 // A failure writes no rule and keeps no yes, so the next run asks again instead of failing silently.

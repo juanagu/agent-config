@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { withoutGitLocalEnv } from "./git-env.mjs";
 
 // Scans PATH in process: no child process and no shell, and, unlike where.exe, never the current
 // directory, so a file named like the command in the folder the installer runs from does not count.
@@ -29,9 +30,14 @@ function isRunnable(file) {
   }
 }
 
+// The hook-exported git variables are dropped once per process, on first use, so a caller that
+// skipped scrubGitLocalEnv (a test in a hook's process) still acts on the clone it names.
+let cleanedEnv = null;
+const cleanEnv = () => (cleanedEnv ??= withoutGitLocalEnv());
+
 // Runs a command sharing the terminal; the exit code comes back, 1 with a message when
 // the command could not be started at all.
-export function run(command, args, env = process.env) {
+export function run(command, args, env = cleanEnv()) {
   const result = spawnSync(command, args, { stdio: "inherit", env });
   if (result.error) {
     console.error(`${command} could not be started: ${result.error.message}`);
@@ -62,10 +68,42 @@ export function gitPull(repoDir, pinnedRef = null) {
 
 function checkoutPinned(repoDir, pinnedRef) {
   if (!pinnedRef) throw new Error(`${repoDir} is on a detached HEAD and package.json pins no ref to return to. Switch it to a branch (git -C "${repoDir}" switch <branch>) and update again.`);
-  const steps = [["fetch", "--tags", "--force", "origin"], ["checkout", "-q", pinnedRef]];
-  for (const step of steps) {
-    if (run("git", ["-C", repoDir, ...step]) !== 0) throw new Error(`git ${step[0]} for the pinned ref ${pinnedRef} failed.`);
-  }
+  refuseWhileInProgress(repoDir);
+  if (run("git", ["-C", repoDir, "fetch", "--tags", "--force", "origin"]) !== 0) throw new Error(`git fetch for the pinned ref ${pinnedRef} failed.`);
+  refuseToOrphan(repoDir, pinnedRef);
+  if (run("git", ["-C", repoDir, "checkout", pinnedRef]) !== 0) throw new Error(`git checkout for the pinned ref ${pinnedRef} failed.`);
+  // Checking out a branch lands on the local tip, which the fetch did not move.
+  if (git(repoDir, ["show-ref", "--verify", "--quiet", `refs/heads/${pinnedRef}`]).status !== 0) return;
+  if (run("git", ["-C", repoDir, "pull", "--ff-only"]) !== 0) throw new Error(`${pinnedRef} could not be fast-forwarded to origin. Resolve it in ${repoDir} and update again.`);
+}
+
+const IN_PROGRESS = [["BISECT_LOG", "a bisect"], ["rebase-merge", "a rebase"], ["rebase-apply", "a rebase"], ["MERGE_HEAD", "a merge"]];
+
+function refuseWhileInProgress(repoDir) {
+  const dir = git(repoDir, ["rev-parse", "--git-dir"]);
+  if (dir.status !== 0) return;
+  const gitDir = resolve(repoDir, dir.stdout.trim());
+  const found = IN_PROGRESS.find(([name]) => existsSync(join(gitDir, name)));
+  if (found) throw new Error(`${repoDir} is in the middle of ${found[1]}. Finish or abort it, then update again.`);
+}
+
+// Checking the pinned ref out of a detached HEAD leaves its commits reachable only by hash.
+function refuseToOrphan(repoDir, pinnedRef) {
+  const target = [`refs/tags/${pinnedRef}`, `refs/remotes/origin/${pinnedRef}`, pinnedRef].find((ref) => git(repoDir, ["rev-parse", "-q", "--verify", `${ref}^{commit}`]).status === 0);
+  if (!target) return;
+  if (git(repoDir, ["merge-base", "--is-ancestor", "HEAD", target]).status === 0) return;
+  const head = git(repoDir, ["rev-parse", "--short", "HEAD"]).stdout.trim();
+  throw new Error(`${repoDir} is on a detached HEAD at ${head}, which is not part of ${pinnedRef}: updating would leave its commits behind. Keep them (git -C "${repoDir}" branch <name> HEAD) or switch away, then update again.`);
+}
+
+// A clone on another branch than the one a ref names is the user's to move: it may hold work.
+export function refuseOtherBranch(repoDir, ref) {
+  const current = git(repoDir, ["symbolic-ref", "--short", "-q", "HEAD"]);
+  if (!ref || current.status !== 0) return;
+  const branch = current.stdout.trim();
+  const isBranch = ["refs/heads/", "refs/remotes/origin/"].some((prefix) => git(repoDir, ["show-ref", "--verify", "--quiet", prefix + ref]).status === 0);
+  if (!isBranch || branch === ref) return;
+  throw new Error(`${repoDir} is on branch ${branch}, but --repo names ${ref}. It may hold your work, so it is not switched for you: run git -C "${repoDir}" switch ${ref} and update again.`);
 }
 
 // The tools' folders link into the clone's working tree, so they serve whatever branch is checked
@@ -97,7 +135,7 @@ const LS_REMOTE_TIMEOUT_MS = 10_000;
 
 // null when the remote cannot be reached: the local answer then stands.
 function remoteDefaultBranch(repoDir) {
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  const env = { ...cleanEnv(), GIT_TERMINAL_PROMPT: "0" };
   const result = spawnSync("git", ["-C", repoDir, "ls-remote", "--symref", "origin", "HEAD"], { encoding: "utf8", env, timeout: LS_REMOTE_TIMEOUT_MS });
   return result.status === 0 ? (result.stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD/m)?.[1] ?? null) : null;
 }
@@ -108,5 +146,5 @@ export function gitOriginUrl(repoDir) {
 }
 
 function git(repoDir, args) {
-  return spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8" });
+  return spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8", env: cleanEnv() });
 }

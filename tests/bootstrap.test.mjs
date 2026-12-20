@@ -130,3 +130,23 @@ test("bootstrap updates a clone pinned to a tag by checking the tag out again, u
   assert.ok(existsSync(join(clone, "moved.txt")), "the clone follows the moved tag");
   assert.doesNotMatch(second.stderr, /git pull --ff-only failed/);
 });
+
+test("bootstrap with --repo url#branch refuses to switch a clone on another branch, naming the command", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("branch", "release");
+
+  const tmp = freshDir(t, "agent-config-branch-ref-");
+  const clone = join(tmp, "clone");
+  const args = (repo) => ["--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", join(tmp, "home"), "--skip-skills", "--no-optional"];
+  const bootstrapWith = (repo) => spawnSync(process.execPath, [bootstrap, ...args(repo)], { encoding: "utf8", env: cleanGitEnv() });
+
+  const first = bootstrapWith(upstream);
+  assert.equal(first.status, 0, first.stderr);
+  const second = bootstrapWith(`${upstream}#release`);
+  assert.equal(second.status, 1);
+  assert.match(second.stderr, /is on branch main, but --repo names release.*switch release/);
+});

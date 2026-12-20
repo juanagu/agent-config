@@ -37,9 +37,12 @@ async function main() {
   return installEverywhere(flags);
 }
 
+// The ref the bootstrapper was told (--repo url#ref) wins over the one package.json pins.
+const pinnedRef = () => process.env.AGENT_CONFIG_REF || pinnedRefOf(repoDir);
+
 // The pull may change this very code, so the pulled installer runs in a fresh process.
 function updateThenRerun() {
-  gitPull(repoDir, pinnedRefOf(repoDir));
+  gitPull(repoDir, pinnedRef());
   return runNode(self, process.argv.slice(2).filter((arg) => arg !== "--update"));
 }
 
@@ -58,7 +61,7 @@ async function installEverywhere(flags) {
   const identityWarning = checkGitIdentity(home);
   prompter.save();
   // Last, whatever the outcome: a warning printed earlier is easily lost above the installer's output.
-  const warnings = [identityWarning, offDefaultBranchWarning(repoDir, pinnedRefOf(repoDir))].filter(Boolean);
+  const warnings = [identityWarning, offDefaultBranchWarning(repoDir, pinnedRef())].filter(Boolean);
   if (failed.length) {
     console.error(`Failed to install: ${failed.join(", ")}`);
     for (const warning of warnings) console.warn(warning);

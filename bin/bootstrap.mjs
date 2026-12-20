@@ -11,7 +11,7 @@ import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { cloneTargetFromPackage, parseBootstrapArgs, parseRepoArg, sameRepo } from "../scripts/install/bootstrap.mjs";
-import { gitOriginUrl, gitPull, run, runNode } from "../scripts/install/env.mjs";
+import { gitOriginUrl, gitPull, refuseOtherBranch, run, runNode } from "../scripts/install/env.mjs";
 import { scrubGitLocalEnv } from "../scripts/install/git-env.mjs";
 import { readJson } from "../scripts/install/json.mjs";
 import { expandHome } from "../scripts/install/paths.mjs";
@@ -29,6 +29,8 @@ try {
 
   if (existsSync(join(dir, ".git"))) update(dir, target);
   else clone(dir, target);
+  // The installer's branch warning then expects the ref named here, not only package.json's.
+  if (target.ref) process.env.AGENT_CONFIG_REF = target.ref;
 
   if (!existsSync(join(dir, INSTALLER))) fail(`${dir} has no ${INSTALLER}. Is it a clone of this repo?`);
   process.exit(runNode(join(dir, INSTALLER), passthrough));
@@ -41,6 +43,7 @@ try {
 function update(dir, { url, ref }) {
   const origin = gitOriginUrl(dir);
   if (origin && !sameRepo(origin, url)) fail(`${dir} is a clone of ${origin}, not ${url}. Pass --dir <path> for a second clone.`);
+  refuseOtherBranch(dir, ref);
   console.log(`Updating ${dir}${origin ? ` from ${origin}` : ""}`);
   gitPull(dir, ref);
 }

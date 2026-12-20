@@ -69,6 +69,8 @@ export function createPrompter({ file, yes, noOptional, ask }) {
     delete saved[key];
   }
 
+  const earlier = (key) => (typeof saved[key] === "boolean" ? saved[key] : null);
+
   function save() {
     for (const [key, value] of [["copies", copies], ["imports", imports], ["links", links]]) {
       if (Object.keys(value).length) saved[key] = value;
@@ -78,5 +80,5 @@ export function createPrompter({ file, yes, noOptional, ask }) {
     writeJson(file, saved);
   }
 
-  return { confirm, decide, forget, save, copies, imports, links };
+  return { confirm, decide, forget, earlier, save, copies, imports, links };
 }
