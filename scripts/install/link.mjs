@@ -33,6 +33,7 @@ const NAMED_IMPORT = /^@.*(?:agent-config|claude-code-config).*\/CLAUDE\.md$/;
 export function createLinker(toolDir, copies = {}, imports = {}, links = {}) {
   const backupDir = join(toolDir, `backup-${timestamp()}`);
   let backedUp = false;
+  const repointed = [];
 
   function backup(path) {
     mkdirSync(backupDir, { recursive: true });
@@ -59,6 +60,11 @@ export function createLinker(toolDir, copies = {}, imports = {}, links = {}) {
       return false;
     }
     const stat = lstat(path);
+    // A link the record shows pointing elsewhere now is the user's own (a fork of the skill): it stays.
+    if (stat?.isSymbolicLink() && key in links && !linksTo(path, links[key])) {
+      repointed.push(path);
+      return false;
+    }
     if (stat?.isSymbolicLink() || isOurCopy(path, stat)) removeLink(path);
     else if (stat) backup(path);
     mkdirSync(dirname(path), { recursive: true });
@@ -139,14 +145,34 @@ export function createLinker(toolDir, copies = {}, imports = {}, links = {}) {
   }
 
   // A copy we made of a file the clone no longer has. Only a file still holding what we wrote is
-  // removed: an edit, a folder or a link the user put there is theirs. True when it was removed.
+  // removed: an edit, a folder or a link the user put there is theirs. Returns "removed", "edited"
+  // (a changed file, left and to be listed) or false.
   function forgetCopy(path) {
     const key = toPosix(path);
     if (!(key in copies)) return false;
-    const ours = isOurCopy(path, lstat(path));
-    if (ours) unlinkSync(path);
+    const stat = lstat(path);
+    const ours = isOurCopy(path, stat);
     delete copies[key];
-    return ours;
+    if (ours) unlinkSync(path);
+    if (ours) return "removed";
+    return stat?.isFile() ? "edited" : false;
+  }
+
+  // A recorded link whose name the clone dropped, while the clone it points into still exists (a
+  // moved clone left behind): it would keep serving the old copy. Only a link made from a clone's
+  // `source` folder, still pointing where the record says, is removed; the rest is the user's. A
+  // dangling one is the broken-link sweep's.
+  function sweepDroppedLinks(dir, names, source) {
+    const removed = [];
+    for (const key of Object.keys(links)) {
+      const name = basename(key);
+      if (!sameSpelling(dirname(key), dir) || names.includes(name)) continue;
+      if (!links[key].endsWith(`/${source}/${name}`) || !linksTo(key, links[key]) || !existsSync(key)) continue;
+      removeLink(key);
+      delete links[key];
+      removed.push(name);
+    }
+    return removed;
   }
 
   // A dangling link is removed only when the record holds it with the target it still has, wherever
@@ -183,7 +209,7 @@ export function createLinker(toolDir, copies = {}, imports = {}, links = {}) {
     }
   }
 
-  return { link, linkFile, writeImport, copy, forgetCopy, sweepBrokenLinks, backupDir: () => (backedUp ? backupDir : null) };
+  return { link, linkFile, writeImport, copy, forgetCopy, sweepDroppedLinks, sweepBrokenLinks, backupDir: () => (backedUp ? backupDir : null), repointedLinks: () => repointed };
 }
 
 function timestamp() {

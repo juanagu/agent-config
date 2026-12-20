@@ -22,9 +22,12 @@ function skillDirs(source) {
 }
 
 // One link per skill, so a tool's skills folder can hold the user's own skills beside these.
+// Returns the names of the links removed because the clone dropped the skill.
 export function linkRepoSkills(linker, repoDir, skillsDir) {
   const source = join(repoDir, SKILLS_SOURCE);
-  return skillDirs(source).map((name) => linker.link(join(skillsDir, name), join(source, name)));
+  const names = skillDirs(source);
+  for (const name of names) linker.link(join(skillsDir, name), join(source, name));
+  return linker.sweepDroppedLinks(skillsDir, names, SKILLS_SOURCE);
 }
 
 // Third-party skills land in Claude's folder (that is where `npx skills` puts them); every other

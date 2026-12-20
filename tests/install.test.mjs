@@ -343,6 +343,68 @@ test("links an earlier install made from a clone since removed (a worktree, a mo
   assert.match(result.stdout, /Removed broken skill links: other-skill/);
 });
 
+test("a recorded link to a skill the clone dropped is removed while the old clone it points into still exists", (t) => {
+  const home = freshDir(t);
+  const skills = join(home, ".claude", "skills");
+  const earlier = makeFixtureClone(t);
+  assert.equal(claudeHome(earlier, home, "--no-optional").status, 0);
+  const current = makeFixtureClone(t, { skip: [".claude/skills/other-skill", ".agents/skills/other-skill"] });
+  const result = claudeHome(current, home, "--no-optional");
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!lstatOrNull(join(skills, "other-skill")));
+  assert.ok(existsSync(join(earlier, ".agents", "skills", "other-skill")), "the old clone is left alone");
+  assert.match(result.stdout, /Removed links to skills the clone no longer has: other-skill/);
+});
+
+test("a link to a dropped skill that the user re-pointed, or one the record does not hold, stays", (t) => {
+  const home = freshDir(t);
+  const skills = join(home, ".claude", "skills");
+  const earlier = makeFixtureClone(t);
+  assert.equal(claudeHome(earlier, home, "--no-optional").status, 0);
+  const own = join(home, "mine", "other-skill");
+  mkdirSync(own, { recursive: true });
+  rmSync(join(skills, "other-skill"));
+  symlinkSync(own, join(skills, "other-skill"), "junction");
+  const current = makeFixtureClone(t, { skip: [".claude/skills/other-skill", ".agents/skills/other-skill"] });
+  assert.equal(claudeHome(current, home, "--no-optional").status, 0);
+  assert.ok(isLinkTo(join(skills, "other-skill"), own));
+});
+
+test("a link the user re-pointed, for a skill the clone still has, is left with a message and not replaced", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const path = join(home, ".claude", "skills", "demo-skill");
+  assert.equal(claudeHome(clone, home, "--no-optional").status, 0);
+  const fork = join(home, "mine", "demo-skill");
+  mkdirSync(fork, { recursive: true });
+  rmSync(path);
+  symlinkSync(fork, path, "junction");
+  const result = claudeHome(clone, home, "--no-optional");
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(isLinkTo(path, fork));
+  assert.match(result.stdout, /Left .*demo-skill: you pointed it elsewhere/);
+  assert.ok(!backupsIn(join(home, ".claude")).length);
+});
+
+test("an edited copy of an agent the clone dropped is kept and listed, and an unedited one is removed", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const agents = join(home, ".claude", "agents");
+  mkdirSync(agents, { recursive: true });
+  const hash = (text) => createHash("sha256").update(text).digest("hex");
+  writeFileSync(join(agents, "edited.md"), "my changes");
+  writeFileSync(join(agents, "plain.md"), "as written");
+  mkdirSync(dirname(answersFile(home)), { recursive: true });
+  writeJson(answersFile(home), { copies: { [posix(join(agents, "edited.md"))]: hash("as written"), [posix(join(agents, "plain.md"))]: hash("as written") } });
+  const result = claudeHome(clone, home, "--no-optional");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(agents, "edited.md"), "utf8"), "my changes");
+  assert.ok(!existsSync(join(agents, "plain.md")));
+  assert.match(result.stdout, /Left agents the clone no longer has, since you edited them, in .*agents: edited\.md/);
+  const again = claudeHome(clone, home, "--no-optional");
+  assert.doesNotMatch(again.stdout, /since you edited them/, "listed once, then forgotten");
+});
+
 test("a dangling link of the user's own, in the skills or agents folder, is left alone", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);

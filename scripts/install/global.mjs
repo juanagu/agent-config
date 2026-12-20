@@ -30,17 +30,20 @@ export async function installGlobal(tool, repoDir, home, prompter, flags) {
   const linker = createLinker(target.dir, prompter.copies, prompter.imports, prompter.links);
   const agents = linkRepoAgents(linker, repoDir, target.agents);
   mkdirSync(target.skillsDir, { recursive: true });
-  linkRepoSkills(linker, repoDir, target.skillsDir);
+  const droppedSkills = linkRepoSkills(linker, repoDir, target.skillsDir);
   const swept = linker.sweepBrokenLinks(target.skillsDir);
   if (tool === "claude") await installClaude(repoDir, home, target, linker, current, prompter, flags);
   else await installRegistration(tool, repoDir, target, linker, current, prompter, flags);
   console.log(`Linked ${target.dir} to ${repoDir} (${tool}${agents.copied ? "; agents copied, since file links need a privilege here" : ""}).`);
   if (agents.removed.length) console.log(`Removed agents the clone no longer has: ${agents.removed.join(", ")}`);
+  if (droppedSkills.length) console.log(`Removed links to skills the clone no longer has: ${droppedSkills.join(", ")}`);
   if (swept.removed.length) console.log(`Removed broken skill links: ${swept.removed.join(", ")}`);
+  if (agents.edited.length) console.log(`Left agents the clone no longer has, since you edited them, in ${target.agents.dir}: ${agents.edited.join(", ")}. Remove them if you no longer need them.`);
   for (const [dir, names] of [[target.skillsDir, swept.left], [target.agents.dir, agents.left]]) {
     if (names.length) console.log(`Left broken links the installer has no record of, in ${dir}: ${names.join(", ")}. Remove them if you no longer need them.`);
   }
   if (NOTES[tool]) console.log(NOTES[tool]);
+  for (const path of linker.repointedLinks()) console.log(`Left ${path}: you pointed it elsewhere, and the clone has an entry of that name. Remove the link to have it follow the clone.`);
   const backup = linker.backupDir();
   if (backup) console.log(`Replaced files were moved to ${backup}`);
   return { linker, skillsDir: target.skillsDir };
