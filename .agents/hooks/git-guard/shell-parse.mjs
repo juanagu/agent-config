@@ -2,7 +2,8 @@
 // following directory changes, and reading flags. Nothing here knows git.
 import { homedir } from "node:os";
 import path from "node:path";
-import { ANSI_C, hereStringEnd, startsToken } from "./shell-words.mjs";
+import { hereStringEnd, scanDouble, startsToken } from "./quote-scan.mjs";
+import { ANSI_C } from "./shell-words.mjs";
 
 export { holdsEscape, holdsUndecoded, tokens } from "./shell-words.mjs";
 
@@ -100,8 +101,27 @@ function scanInsideQuote(s) {
   return true;
 }
 
+// A comment: an unquoted `#` where a word starts runs to the line's end and is never run.
+function scanComment(s) {
+  if (s.ch !== "#" || !(s.i === 0 || /[\s;&|(]/.test(s.command[s.i - 1]))) return false;
+  const end = s.command.indexOf("\n", s.i);
+  s.i = end < 0 ? s.command.length : end;
+  return true;
+}
+
+// A double-quoted string holding a substitution is taken whole, since its inner quotes and separators are
+// the substitution's own. One without a closing quote falls back to the plain quote state.
+function scanNestedDouble(s) {
+  const end = s.ch === '"' ? scanDouble(s.command, s.i + 1, s.powershell).end : -1;
+  const span = end < 0 ? "" : s.command.slice(s.i, end + 1);
+  if (!(s.powershell ? span.includes("$(") : /\$\(|`/.test(span))) return false;
+  take(s, span, span.replaceAll("<", " "));
+  return true;
+}
+
 function scanQuoteOpen(s) {
   if (s.ch !== '"' && s.ch !== "'") return false;
+  if (scanNestedDouble(s)) return true;
   s.quote = s.ch === "'" && !s.powershell && s.dollarAt === s.i - 1 ? ANSI_C : s.ch;
   take(s, s.ch);
   return true;
@@ -128,7 +148,7 @@ function scanPlain(s) {
   return true;
 }
 
-const SCAN_STEPS = [scanContinuation, scanHereString, scanEscape, scanInsideQuote, scanQuoteOpen, scanHeredoc, scanSeparator, scanPlain];
+const SCAN_STEPS = [scanContinuation, scanHereString, scanEscape, scanInsideQuote, scanComment, scanQuoteOpen, scanHeredoc, scanSeparator, scanPlain];
 
 // Splits on shell separators outside quotes, and skips heredoc bodies (a commit message is not a command).
 export function splitSegments(command, shell = "bash") {

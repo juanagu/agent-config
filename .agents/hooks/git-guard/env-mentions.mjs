@@ -1,27 +1,43 @@
-// Whether a command line changes CLOUDFLARE_ENV in shell syntax: `unset`, `export`, `env -u`, `$env:`,
-// an assignment word. A name inside quotes (a commit message) or a heredoc body is text, except where the
-// quoted string is itself run: a shell's `-c` string, `eval`, `Invoke-Expression`, or a `$( … )` in double quotes.
-import { splitSegments } from "./shell-parse.mjs";
+// Whether a command line could change CLOUDFLARE_ENV. Any mention counts (`export`, `unset`, `printf -v`,
+// `$env:`, `Set-Item "Env:…"`, `SetEnvironmentVariable`, a quoted name), because the ways to write it are
+// too many to list and a missed one reads the wrong environment. A mention is only text where it sits in a
+// git or gh message argument (`-m`, `--body`…) outside a substitution, or in a heredoc fed to a command that
+// is not a shell.
+import { SHELL_HEREDOC } from "./call-scan.mjs";
+import { foldContinuations, program, skipPrefix, splitSegments, tokens } from "./shell-parse.mjs";
+import { substitutionTexts } from "./substitutions.mjs";
 
-const NAME = "CLOUDFLARE_ENV";
-const VERBS = "unset|export|declare|typeset|readonly|local|read|set|setenv|setx|env|Set-Item|Remove-Item|Clear-Item|Set-Variable|New-Item|New-Variable";
-const CHANGES_ENV = new RegExp(
-  `(?:^|[\\s;&|("'\`])(?:${VERBS})\\b[^\\n;&|]*${NAME}|\\benv:${NAME}|${NAME}\\+?=|\\$\\{${NAME}[^}]*[:=]`,
-  "i",
-);
-const RUNS_ITS_STRING = /(?:^|\s)(?:-[a-zA-Z]*c|-command|\/c|eval|iex|invoke-expression)\s*$/i;
-const QUOTED = /"(?:[^"\\]|\\.)*"|'[^']*'/g;
+const MENTION = /CLOUDFLARE_ENV/i;
+const MESSAGE_CLUSTER = /^-[a-zA-Z]*[mFbt]$/;
+const MESSAGE_LONG = /^--(?:message|file|body|body-file|title)$/;
+const MESSAGE_ATTACHED = /^(?:--(?:message|file|body|body-file|title)=|-[mFbt])./s;
+const MESSAGE_PROGRAMS = new Set(["git", "gh"]);
 
-// A quoted span keeps its text when the word before it runs it, or when it is double-quoted and holds a substitution.
-function keepsText(before, span) {
-  return RUNS_ITS_STRING.test(before) || (span.startsWith('"') && /\$\(|`/.test(span));
+// A git or gh call's words split into those that are not message text and the commands a message's
+// substitutions run (a message's own prose is dropped).
+function splitMessages(words, shell) {
+  const plain = [];
+  const nested = [];
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const detached = MESSAGE_CLUSTER.test(word) || MESSAGE_LONG.test(word);
+    const value = detached ? (words[++i] ?? "") : MESSAGE_ATTACHED.test(word) ? word : null;
+    if (value === null) plain.push(word);
+    else nested.push(...substitutionTexts(value, shell));
+  }
+  return { plain, nested };
 }
 
-function unquotedText(segment) {
-  return segment.replace(QUOTED, (span, at) => (keepsText(segment.slice(0, at), span) ? span : " "));
+function mentionsInSegment(segment, shell) {
+  const words = tokens(segment, shell);
+  if (!MESSAGE_PROGRAMS.has(program(words[skipPrefix(words)]))) return MENTION.test(segment);
+  const { plain, nested } = splitMessages(words, shell);
+  return plain.some((word) => MENTION.test(word)) || nested.some((text) => changesCloudflareEnv(text, shell));
 }
 
 export function changesCloudflareEnv(command, shell = "bash") {
-  if (!new RegExp(NAME, "i").test(command)) return false;
-  return splitSegments(command, shell).some((segment) => CHANGES_ENV.test(unquotedText(segment)));
+  if (!MENTION.test(command)) return false;
+  const folded = foldContinuations(command, shell);
+  const shellFed = [...folded.matchAll(SHELL_HEREDOC)].map((match) => match[3]);
+  return shellFed.some((body) => MENTION.test(body)) || splitSegments(command, shell).some((segment) => mentionsInSegment(segment, shell));
 }

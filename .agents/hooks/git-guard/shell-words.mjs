@@ -1,24 +1,10 @@
 // The word-reading half of the shell parse: quotes, escapes, `$'…'` strings and PowerShell here-strings
 // turned into the words the shell would pass on. Nothing here knows git.
 
+import { hereStringEnd, scanDouble, startsToken } from "./quote-scan.mjs";
+
 export const ANSI_C = "$'";
 const HERE_STRING = /^@(['"])[ \t]*\r?\n/;
-
-// Where a PowerShell here-string opening at `from` (`@'`, `@"` and a line break) ends: after the closing
-// `'@` or `"@` that starts a line, or the command's end when it never closes. Returns -1 when none opens.
-export function hereStringEnd(command, from) {
-  const opener = command.slice(from).match(HERE_STRING);
-  if (!opener) return -1;
-  const closing = new RegExp(`\\n${opener[1]}@`, "g");
-  closing.lastIndex = from + opener[0].length - 1;
-  const found = closing.exec(command);
-  return found ? found.index + found[0].length : command.length;
-}
-
-// A here-string opens only where a PowerShell token starts; `x@'` is a word that ends in `@'`.
-const HERE_STRING_PREDECESSOR = /[\s=(,;|]/;
-export const startsToken = (command, i) => i === 0 || HERE_STRING_PREDECESSOR.test(command[i - 1]);
-
 // The here-string at `i` as one literal word, or null when none opens there.
 function readHereString(segment, i) {
   const end = hereStringEnd(segment, i);
@@ -34,6 +20,8 @@ function readHereString(segment, i) {
 // skips escapes too, though its closing character is a single quote. In PowerShell a doubled quote
 // (`''` in single quotes, `""` in double) is one literal quote, not a close.
 function closingQuote(segment, from, kind, mark, powershell) {
+  const nested = kind === '"' ? scanDouble(segment, from + 1, powershell).end : -1;
+  if (nested >= 0) return nested;
   const quote = kind === ANSI_C ? "'" : kind;
   for (let j = from + 1; j < segment.length; j++) {
     if (segment[j] === quote && powershell && segment[j + 1] === quote) j++;

@@ -81,10 +81,10 @@ describe("push flags that take a value", () => {
 });
 
 describe("CLOUDFLARE_ENV mentions", () => {
-  it("count only as shell syntax outside quotes and heredocs", () => {
+  it("count unless they sit only in a message argument or a heredoc fed to a non-shell command", () => {
     assert.equal(changesCloudflareEnv('git commit -m "document CLOUDFLARE_ENV" && wrangler d1 execute DB --remote'), false);
     assert.equal(changesCloudflareEnv("git commit -F - <<EOF\nCLOUDFLARE_ENV=x\nEOF\nwrangler d1 list"), false);
-    assert.equal(changesCloudflareEnv("echo 'unset CLOUDFLARE_ENV'; wrangler d1 list"), false);
+    assert.equal(changesCloudflareEnv("echo 'unset CLOUDFLARE_ENV'; wrangler d1 list"), true);
     for (const line of ["export CLOUDFLARE_ENV=x; w", "unset CLOUDFLARE_ENV; w", "env -u CLOUDFLARE_ENV w", "CLOUDFLARE_ENV=x; w", 'bash -c "unset CLOUDFLARE_ENV; w"', 'eval "export CLOUDFLARE_ENV=x"', 'echo "$(unset CLOUDFLARE_ENV)"']) {
       assert.equal(changesCloudflareEnv(line), true, line);
     }
@@ -113,5 +113,74 @@ describe("PowerShell doubled quotes", () => {
     blocked("git commit -m 'it''s' -n --allow-empty", "powershell");
     blocked("git push --force origin 'ma''in'", "powershell");
     blocked("git push --force origin 'ma''in'; git push --force origin main", "powershell");
+  });
+});
+
+const protectedD1 = loadDatabaseRules({ protectedDatabases: [{ provider: "cloudflare-d1", names: ["acme-prod"], binding: "DB", environments: ["production"] }] });
+const dbRefused = (command, shell = "bash") => assert.ok(databaseReason(command, protectedD1, shell, {}), `expected refusal for ${command}`);
+
+describe("a substitution opens its own quoting context", () => {
+  it("allows the default heredoc commit form whatever quotes and backticks its text holds", () => {
+    allowed('git commit -m "$(cat <<\'EOF\'\nfix: say "hi" and `git push --force origin main` is refused\nEOF\n)" --allow-empty');
+    allowed('git commit -m "$(cat <<\'EOF\'\nfix: "hi" $(git push --force origin main) it\'s\nEOF\n)" --allow-empty');
+    allowed('git commit -m "$(cat <<EOF\nsay "hi"; git push --force origin main\nEOF\n)" --allow-empty');
+    assert.equal(databaseReason('git commit -m "$(cat <<\'EOF\'\nsay "hi" `wrangler d1 execute acme-prod --remote`\nEOF\n)"', protectedD1, "bash", {}), null);
+  });
+  it("reads nested double quotes in the substitution", () => {
+    blocked('echo "$(git push -f origin "main")"');
+    blocked('echo "$(echo "a;b") $(git push -f origin main)"');
+    blocked('echo "$(echo "a" "b"; git push -f origin "main")"');
+    dbRefused('echo "$(wrangler d1 execute acme-prod --command "select 1" --remote)"');
+  });
+  it("does not end the substitution at a parenthesis in quotes or a case pattern", () => {
+    dbRefused("echo \"$(wrangler d1 execute acme-prod --command 'select 1 -- :)' --remote)\"");
+    dbRefused('echo "$(case x in x) wrangler d1 execute acme-prod --remote;; esac)"');
+    blocked("echo \"$(echo ')' ; git push --force origin main)\"");
+  });
+  it("counts the run of escape marks before a substitution", () => {
+    blocked('echo "\\\\$(git push --force origin main)"');
+    allowed('echo "\\\\\\$(git push --force origin main)"');
+    blocked('echo "``$(git push --force origin main)"', "powershell");
+    allowed('echo "```$(git push --force origin main)"', "powershell");
+  });
+  it("fails closed on an unbalanced substitution", () => {
+    blocked('echo "$(git push --force origin main"');
+    assert.deepEqual(substitutionTexts("a $(b (c"), ["b (c"]);
+  });
+});
+
+describe("a comment is not run", () => {
+  it("hides what follows an unquoted # at a word start", () => {
+    allowed('git status # "$(git push --force origin main)"');
+    allowed("git status # x; git push --force origin main");
+    allowed('git status # "$(git push --force origin main)"', "powershell");
+    blocked('echo a#b "$(git push --force origin main)"');
+    blocked("echo x # c\ngit push --force origin main");
+    blocked('echo "# $(git push --force origin main)"');
+  });
+});
+
+describe("a push cluster that ends in o", () => {
+  it("takes the next word only when the o is last", () => {
+    blocked("git push origin -ofoo main --force");
+    assert.deepEqual(pushPositionals(["-ofoo", "origin", "main"]), ["origin", "main"]);
+    assert.deepEqual(pushPositionals(["-uo", "x", "origin"]), ["origin"]);
+  });
+});
+
+describe("CLOUDFLARE_ENV changes in any syntax", () => {
+  it("make the environment unknown", () => {
+    for (const line of ['export "CLOUDFLARE_ENV=production"; w', 'unset "CLOUDFLARE_ENV"; w', "printf -v CLOUDFLARE_ENV production; w", "read CLOUDFLARE_ENV; w", "declare -x CLOUDFLARE_ENV=x; w", "bash <<EOF\nexport CLOUDFLARE_ENV=production\nwrangler d1 list\nEOF"]) {
+      assert.equal(changesCloudflareEnv(line), true, line);
+    }
+    for (const line of ['Set-Item "Env:CLOUDFLARE_ENV" production', '[Environment]::SetEnvironmentVariable("CLOUDFLARE_ENV", "production")']) {
+      assert.equal(changesCloudflareEnv(line, "powershell"), true, line);
+    }
+  });
+  it("leave commit and PR messages alone", () => {
+    assert.equal(changesCloudflareEnv('gh pr create --title "CLOUDFLARE_ENV" --body "$(cat <<\'EOF\'\nset CLOUDFLARE_ENV=x in docs\nEOF\n)"'), false);
+    assert.equal(changesCloudflareEnv('git commit -am "document CLOUDFLARE_ENV"'), false);
+    assert.equal(changesCloudflareEnv('git commit -m "x $(export CLOUDFLARE_ENV=production)"'), true);
+    assert.equal(changesCloudflareEnv("cat <<EOF\nCLOUDFLARE_ENV=x\nEOF\nwrangler d1 list"), false);
   });
 });

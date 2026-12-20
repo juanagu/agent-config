@@ -4,6 +4,7 @@
 // this file knows no CLI. Fail closed: a declared word is a call wherever it sits.
 import path from "node:path";
 import { foldContinuations, splitSegments } from "./shell-parse.mjs";
+import { rawWords } from "./quote-scan.mjs";
 import { HEREDOC, substitutionTexts } from "./substitutions.mjs";
 
 const SHELLS = "bash|sh|zsh|dash|ksh|fish|pwsh|powershell";
@@ -11,7 +12,7 @@ const isShellStringFlag = (t) => /^-[a-zA-Z]*c$/.test(t) || ["-command", "/c"].i
 // Shell punctuation glued to a word: `(cli`, `$(cli`, `<(cli`, `` `cli ``, `{cli`, `x="$(cli`, `cli)`.
 const LEADING = /^.*(\$\(|`|[<>]\()|^[({&]+/;
 const TRAILING = /[)`};"']+$/;
-const SHELL_HEREDOC = new RegExp(`\\b(?:${SHELLS})\\b[^\\n]*<<-?\\s*(['"]?)(\\w+)\\1[^\\n]*\\n([\\s\\S]*?)\\n\\s*\\2(?=\\s|$)`, "g");
+export const SHELL_HEREDOC = new RegExp(`\\b(?:${SHELLS})\\b[^\\n]*<<-?\\s*(['"]?)(\\w+)\\1[^\\n]*\\n([\\s\\S]*?)\\n\\s*\\2(?=\\s|$)`, "g");
 
 // A value the shell works out at run time (`$E`, `$(cat env)`, a glob, `produc"tion"`) could be any
 // environment, so it is read as a protected one.
@@ -120,7 +121,7 @@ const splitBackground = (raws) => raws.flatMap((t) => (isQuoted(t) ? [t] : t.spl
 
 function segmentReason(segment, calls, shell) {
   const text = segment.replace(HEREDOC, " ");
-  const raws = splitBackground(text.match(/"[^"]*"|'[^']*'|\S+/g) ?? []);
+  const raws = splitBackground(rawWords(text, shell === "powershell"));
   for (let j = 0; j < raws.length; j++) {
     const inner = isQuoted(raws[j]) ? executedText(raws, j, shell) : [];
     for (const nested of inner) {

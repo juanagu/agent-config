@@ -1,43 +1,18 @@
 // What a double-quoted string or PowerShell `@"…"@` here-string runs: the text inside its `$( … )` and
 // backticks. Shared by the git rules (git-guard.mjs) and the call scan of the environment and database
-// rules (call-scan.mjs), so both read the same commands. Single-quoted text is never run.
+// rules (call-scan.mjs), so both read the same commands. Single-quoted text is never run. The reading of
+// nested quotes, heredocs, comments and `case` patterns is quote-scan.mjs's.
+import { scanDouble } from "./quote-scan.mjs";
 import { quotedParts } from "./shell-words.mjs";
 
-// A heredoc inside a body (`"$(cat <<'EOF' … EOF)"`): its text is a message, not a command.
+// A heredoc and its body, for a rule that reads a segment's text as written.
 export const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\s|\)|"|$)/g;
 
-const isEscaped = (text, at, mark) => text[at - 1] === mark;
-
-// Where the `$(` whose body starts at `from` closes, counting nested parentheses, or the text's end.
-function parenEnd(text, from) {
-  let depth = 1;
-  for (let j = from; j < text.length; j++) {
-    if (text[j] === "(") depth++;
-    if (text[j] === ")" && --depth === 0) return j;
-  }
-  return text.length;
-}
-
-// The commands a double-quoted body runs: each `$( … )` (nesting kept whole, since it is read again), and in
-// bash each backtick pair. A PowerShell backtick is an escape, so only `$(` runs there, and `` `$( `` does not.
+// The commands a double-quoted body runs: each `$( … )` (one nested in another is listed too, and
+// the outer kept whole, since it is read again) and, in bash, each backtick pair. A substitution that never closes runs to the body's end.
 export function substitutionTexts(body, shell = "bash") {
-  const powershell = shell === "powershell";
-  const mark = powershell ? "`" : "\\";
-  const text = body.replace(HEREDOC, "");
-  const found = [];
-  for (let i = 0; i < text.length; i++) {
-    if (isEscaped(text, i, mark)) continue;
-    if (text.startsWith("$(", i)) {
-      const end = parenEnd(text, i + 2);
-      found.push(text.slice(i + 2, end));
-      i += 1;
-    } else if (text[i] === "`" && !powershell) {
-      const end = text.indexOf("`", i + 1);
-      found.push(text.slice(i + 1, end < 0 ? text.length : end));
-      i = end < 0 ? text.length : end;
-    }
-  }
-  return found;
+  const { subs } = scanDouble(body, 0, shell === "powershell", false);
+  return subs.map(([start, end]) => body.slice(start, end));
 }
 
 // The commands run from inside the double-quoted strings and `@"…"@` here-strings of one segment.

@@ -1,8 +1,8 @@
 // The arguments of `git push` that name refs: its flags, and the values of the ones that take a value
 // (`-o <option>`, `--push-option <option>`, `--repo`, `--receive-pack`, `--exec`), are not refs.
 const VALUE_FLAGS = new Set(["--push-option", "--repo", "--receive-pack", "--exec"]);
-// A short cluster ending in `o` (`-o`, `-uo`) takes the next word as its option.
-const ENDS_WITH_OPTION = /^-[a-zA-Z]*o$/;
+// A short cluster whose first `o` is its last character (`-o`, `-uo`) takes the next word as its option; `-ofoo` carries its own.
+const ENDS_WITH_OPTION = /^-[a-np-zA-Z]*o$/;
 
 export function pushPositionals(rest) {
   const refs = [];
