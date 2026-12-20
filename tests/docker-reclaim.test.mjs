@@ -4,16 +4,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isAbsolute, join, parse } from "node:path";
-import { compact, DEFAULT_OLDER_THAN, DF_TIMEOUT_MS, main, parseCli, parseDf, parseSize, prune, pruneSteps, report, TRIM_COMMAND, trim, vhdxCandidates } from "../.agents/skills/docker-reclaim/reclaim.mjs";
+import { compact, DEFAULT_OLDER_THAN, PRUNE_COOLDOWN_MS, reclaimedBytes, DF_TIMEOUT_MS, main, parseCli, parseDf, parseSize, prune, pruneSteps, report, TRIM_COMMAND, trim, vhdxCandidates } from "../.agents/skills/docker-reclaim/reclaim.mjs";
 
 const GB = 1024 ** 3;
+const NOW = Date.parse("2026-11-15T12:00:00Z");
+const HOUR = 60 * 60 * 1000;
+const hoursAgo = (hours) => new Date(NOW - hours * HOUR).toISOString();
 const DF = [
   { Type: "Images", TotalCount: "40", Active: "3", Size: "120GB", Reclaimable: "110GB (91%)" },
   { Type: "Build Cache", TotalCount: "900", Active: "0", Size: "80GB", Reclaimable: "80GB" },
 ].map((row) => JSON.stringify(row)).join("\n");
 
 // A fake host: docker answers from `replies` by its first words, and every call is recorded.
-function fakeDeps({ platform = "win32", engine = "up", existing = [], free = [5 * GB, 9 * GB], df = "ok", fileSize = 300 * GB, wsl = "ok", stampFails = false, pruneFails = [], lastPrune = null } = {}) {
+function fakeDeps({ platform = "win32", engine = "up", existing = [], free = [5 * GB, 9 * GB], df = "ok", fileSize = 300 * GB, wsl = "ok", stampFails = false, pruneFails = [], lastPrune = null, settings = null, reclaimed = "1GB", pruneError = null, home = "/home/me" } = {}) {
   const calls = [];
   const timeouts = [];
   const wslCalls = [];
@@ -27,7 +30,12 @@ function fakeDeps({ platform = "win32", engine = "up", existing = [], free = [5 
     stamps,
     env,
     platform,
-    home: "/home/me",
+    home,
+    now: () => NOW,
+    readText: () => {
+      if (settings === null) throw new Error("ENOENT");
+      return settings;
+    },
     statfs: () => ({ bavail: free[Math.min(reads++, free.length - 1)], bsize: 1 }),
     exists: (path) => existing.includes(path),
     fileSize: () => fileSize,
@@ -50,7 +58,8 @@ function fakeDeps({ platform = "win32", engine = "up", existing = [], free = [5 
       }
       if (args[0] === "system") return df === "ok" ? { ok: true, stdout: DF, stderr: "" } : { ok: false, timedOut: true, stdout: "", stderr: "" };
       if (pruneFails === "all" || pruneFails.includes(args.join(" "))) return { ok: false, stdout: "", stderr: "boom" };
-      return { ok: true, stdout: "Total reclaimed space: 1GB\n", stderr: "" };
+      if (pruneError) return { ok: false, timedOut: false, stdout: "", stderr: "", errorMessage: pruneError };
+      return { ok: true, stdout: `Total reclaimed space: ${reclaimed}\n`, stderr: "" };
     },
   };
 }
@@ -85,7 +94,7 @@ test("prune runs exactly that list, never a volume command, and reports space be
 });
 
 test("--older-than changes the age, and only hours are accepted", () => {
-  assert.deepEqual(parseCli(["prune", "--older-than", "72h"]), { command: "prune", olderThan: "72h" });
+  assert.deepEqual(parseCli(["prune", "--older-than", "72h"]), { command: "prune", olderThan: "72h", force: false });
   assert.equal(parseCli(["prune"]).olderThan, "168h");
   assert.throws(() => parseCli(["prune", "--older-than", "1d"]), /hours/);
   assert.throws(() => parseCli(["volumes"]), /Usage/);
@@ -109,7 +118,7 @@ test("a dead, hung or missing engine stops report and prune before anything else
 });
 
 test("report shows free space, the df breakdown and the Docker disk images on Windows", () => {
-  const [disk] = vhdxCandidates(fakeDeps().env);
+  const [disk] = vhdxCandidates(fakeDeps().env, "/home/me", fakeDeps().readText);
   const { ok, text } = report(fakeDeps({ existing: [disk] }));
   assert.ok(ok);
   assert.match(text, /Free space on the home drive: 5\.0 GB/);
@@ -130,7 +139,7 @@ test("parseDf reads one object per line or a JSON array", () => {
 });
 
 test("compact prints the steps with the real path, for both ways, and runs nothing", () => {
-  const [disk, main_] = vhdxCandidates(fakeDeps().env);
+  const [disk, main_] = vhdxCandidates(fakeDeps().env, "/home/me", fakeDeps().readText);
   const deps = fakeDeps({ existing: [disk, main_] });
   const { text } = compact(deps);
   for (const path of [disk, main_]) {
@@ -145,7 +154,7 @@ test("compact prints the steps with the real path, for both ways, and runs nothi
 
 test("compact falls back to the usual path when no disk image is found, and says so", () => {
   const { text } = compact(fakeDeps());
-  assert.ok(text.includes(vhdxCandidates(fakeDeps().env)[0]));
+  assert.ok(text.includes(vhdxCandidates(fakeDeps().env, "/home/me", fakeDeps().readText)[0]));
   assert.match(text, /no disk image found/);
 });
 
@@ -192,7 +201,7 @@ test("the trim subcommand runs the same command on Windows and nothing elsewhere
 });
 
 test("compact says trim first, ends diskpart with detach and checks the image is detached", () => {
-  const [disk] = vhdxCandidates(fakeDeps().env);
+  const [disk] = vhdxCandidates(fakeDeps().env, "/home/me", fakeDeps().readText);
   const { text } = compact(fakeDeps({ existing: [disk] }));
   assert.ok(text.indexOf("Trim first") !== -1 && text.indexOf("Trim first") < text.indexOf("wsl --shutdown"));
   assert.ok(text.indexOf("detach vdisk") < text.indexOf("exit"));
@@ -202,7 +211,7 @@ test("compact says trim first, ends diskpart with detach and checks the image is
 });
 
 test("report says compacting, not pruning, frees the space when the disk image is far larger than Docker's use", () => {
-  const [disk] = vhdxCandidates(fakeDeps().env);
+  const [disk] = vhdxCandidates(fakeDeps().env, "/home/me", fakeDeps().readText);
   assert.match(report(fakeDeps({ existing: [disk], fileSize: 1000 * GB })).text, /pruning will not shrink the file, compacting it/);
   assert.doesNotMatch(report(fakeDeps({ existing: [disk], fileSize: 150 * GB })).text, /compacting it/);
   assert.doesNotMatch(report(fakeDeps({ existing: [disk], df: "hung", fileSize: 1000 * GB })).text, /compacting it/);
@@ -245,11 +254,120 @@ test("report prints the last prune date from the stamp, or never", () => {
 });
 
 test("compact prints the absolute path of reclaim.mjs and the drive of the disk image", () => {
-  const [disk] = vhdxCandidates(fakeDeps().env);
+  const [disk] = vhdxCandidates(fakeDeps().env, "/home/me", fakeDeps().readText);
   const { text } = compact(fakeDeps({ existing: [disk] }));
   const command = /node "([^"]+reclaim.mjs)" trim/.exec(text);
   assert.ok(command, "quoted node command");
   assert.ok(isAbsolute(command[1]), command[1]);
   assert.ok(text.includes(`Free space on ${parse(disk).root || "the drive that holds the disk image"} grows`));
   assert.doesNotMatch(text, /on C: grows/);
+});
+
+const MOVED = "D:\\DockerData";
+const movedSettings = JSON.stringify({ CustomWslDistroDir: MOVED });
+
+test("a disk image moved with Docker Desktop's setting is found first, and the default is the fallback", () => {
+  const moved = join(MOVED, "disk", "docker_data.vhdx");
+  const deps = fakeDeps({ settings: movedSettings, existing: [moved] });
+  const { text } = report(deps);
+  assert.ok(text.includes(moved));
+  assert.ok(vhdxCandidates(deps.env, deps.home, deps.readText).includes(join(MOVED, "DockerDesktopWSL", "disk", "docker_data.vhdx")));
+  assert.equal(vhdxCandidates(deps.env, deps.home, deps.readText).at(-3), vhdxCandidates(fakeDeps().env, "/home/me", fakeDeps().readText)[0]);
+  for (const bad of [null, "not json", "{}", JSON.stringify({ CustomWslDistroDir: "" }), JSON.stringify({ customWslDistroDir: 3 })]) {
+    const plain = fakeDeps({ settings: bad });
+    assert.equal(vhdxCandidates(plain.env, plain.home, plain.readText).length, 3, String(bad));
+  }
+  const lowercase = fakeDeps({ settings: JSON.stringify({ dataFolder: MOVED }) });
+  assert.equal(vhdxCandidates(lowercase.env, lowercase.home, lowercase.readText).length, 9);
+  assert.ok(compact(fakeDeps({ settings: movedSettings })).text.includes(join(MOVED, "disk", "docker_data.vhdx")));
+});
+
+test("report names the free space of the drive that holds a moved disk image", () => {
+  const moved = join(MOVED, "disk", "docker_data.vhdx");
+  const text = report(fakeDeps({ settings: movedSettings, existing: [moved], home: "C:\\Users\\me" })).text;
+  assert.match(text, /Free space on D:\\ \(holds the disk image\): 9\.0 GB/);
+  assert.doesNotMatch(report(fakeDeps({ existing: [vhdxCandidates({}, "C:\\Users\\me", () => { throw new Error("none"); })[0]], home: "C:\\Users\\me" })).text, /holds the disk image/);
+});
+
+test("the reclaimed amount is read from docker's last line, null when absent", () => {
+  assert.equal(reclaimedBytes("Total reclaimed space: 0B\n"), 0);
+  assert.equal(reclaimedBytes("deleted: x\nTotal reclaimed space: 1.5GB"), 1.5e9);
+  assert.equal(reclaimedBytes("nothing here"), null);
+});
+
+test("a prune that frees 0 B is not recorded, so a shorter --older-than can retry", () => {
+  const deps = fakeDeps({ reclaimed: "0B" });
+  const result = prune(deps);
+  assert.ok(result.ok);
+  assert.equal(deps.stamps.length, 0);
+  assert.match(result.text, /Nothing was freed, so this run was not recorded/);
+  const unknown = fakeDeps();
+  unknown.docker = (args) => (args[0] === "info" || args[0] === "system" ? fakeDeps().docker(args) : { ok: true, stdout: "done\n", stderr: "" });
+  prune(unknown);
+  assert.equal(unknown.stamps.length, 1, "an unreadable amount is recorded rather than lost");
+});
+
+test("the stamp is written once, after the first step that freed something, before the later steps run", () => {
+  const deps = fakeDeps();
+  const order = [];
+  const { docker, stamp } = deps;
+  deps.docker = (args, timeout) => (order.push(args.join(" ")), docker(args, timeout));
+  deps.stamp = () => (order.push("STAMP"), stamp());
+  prune(deps);
+  assert.equal(order.filter((entry) => entry === "STAMP").length, 1);
+  assert.equal(order.indexOf("STAMP"), order.findIndex((entry) => entry.startsWith("image prune -f")) + 1);
+});
+
+test("--older-than accepts both forms, --force is a flag, anything else is a usage error", () => {
+  assert.equal(parseCli(["prune", "--older-than=72h"]).olderThan, "72h");
+  assert.equal(parseCli(["prune", "--older-than", "72h"]).olderThan, "72h");
+  assert.equal(parseCli(["prune", "--force"]).force, true);
+  assert.equal(parseCli(["prune"]).force, false);
+  assert.throws(() => parseCli(["prune", "--older-than=1d"]), /hours/);
+  assert.throws(() => parseCli(["prune", "--older-than=23h"]), /at least 24h/);
+  assert.throws(() => parseCli(["prune", "--olderr-than=72h"]), /Usage/);
+  assert.throws(() => parseCli(["prune", "--force=1"]), /Usage/);
+  assert.throws(() => parseCli(["prune", "--older-than"]), /hours/);
+});
+
+test("prune refuses within 24 hours of the last one, in code, unless --force", () => {
+  assert.equal(PRUNE_COOLDOWN_MS, 24 * HOUR);
+  const recent = fakeDeps({ lastPrune: hoursAgo(2) });
+  const refused = main(["prune"], recent);
+  assert.equal(refused.ok, false);
+  assert.match(refused.text, /less than 24 hours ago/);
+  assert.match(refused.text, /--force/);
+  assert.deepEqual(recent.calls, [], "nothing ran, not even the liveness check");
+  const forced = fakeDeps({ lastPrune: hoursAgo(2) });
+  assert.ok(main(["prune", "--force", "--older-than=72h"], forced).ok);
+  assert.ok(forced.calls.some((args) => args.includes("until=72h")));
+  for (const lastPrune of [hoursAgo(25), "garbage", hoursAgo(-5), null]) assert.ok(prune(fakeDeps({ lastPrune })).ok, String(lastPrune));
+});
+
+test("a failure with no stderr says what the OS said, and only a real timeout is called one", () => {
+  const { text } = prune(fakeDeps({ pruneFails: [], pruneError: "spawnSync docker ENOBUFS" }));
+  assert.match(text, /FAILED \(spawnSync docker ENOBUFS\)/);
+  assert.doesNotMatch(text, /timed out/);
+});
+
+test("when every prune step failed no trim runs and no compact hint is printed", () => {
+  const deps = fakeDeps({ pruneFails: "all" });
+  const result = prune(deps);
+  assert.equal(result.ok, false);
+  assert.deepEqual(deps.wslCalls, []);
+  assert.doesNotMatch(result.text, /compact|fstrim/);
+});
+
+test("on Windows prune prints no gained figure; elsewhere it prints it, never negative", () => {
+  assert.doesNotMatch(prune(fakeDeps()).text, /gained on the drive/);
+  assert.match(prune(fakeDeps()).text, /the drive gains only after `compact`/);
+  assert.match(prune(fakeDeps({ platform: "linux" })).text, /4\.0 GB gained on the drive/);
+  assert.match(prune(fakeDeps({ platform: "linux", free: [9 * GB, 5 * GB] })).text, /0\.0 GB gained/);
+});
+
+test("a disk image whose allocated size is unknown is listed without advice", () => {
+  const [disk] = vhdxCandidates(fakeDeps().env, "/home/me", fakeDeps().readText);
+  const { text } = report(fakeDeps({ existing: [disk], fileSize: null }));
+  assert.match(text, /size unknown/);
+  assert.doesNotMatch(text, /compacting it/);
 });
