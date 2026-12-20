@@ -43,8 +43,11 @@ export function answer(tool, freeGb, minGb = DEFAULT_MIN_FREE_GB, lastPrune = nu
   return shared.answerFor(tool, nudgeText(freeGb, lastPrune, drive));
 }
 
-export function freeGbAt(path, stat = statfsSync) {
-  return spaceModule ? spaceModule.freeBytes(path, stat) / GB : Infinity;
+// Without the shared module the home drive is still measured, so only the moved-image check goes.
+export function freeGbAt(path, stat = statfsSync, space = spaceModule) {
+  if (space) return space.freeBytes(path, stat) / GB;
+  const info = stat(path);
+  return (info.bavail * info.bsize) / GB;
 }
 
 // The emptiest of the home drive and the drive holding a moved Docker disk image; a folder that

@@ -202,11 +202,13 @@ function recordPrune(deps) {
   } catch {
     // The nudge may fire again; nothing was lost.
   }
+  return true;
 }
 
-// Docker ends a prune with "Total reclaimed space: 1.2GB"; null when the output has no such figure.
+// Docker ends a prune with "Total reclaimed space: 1.2GB", and buildx (Docker Desktop's `builder prune`)
+// with "Total:\t1.2GB"; null when the output has neither.
 export function reclaimedBytes(stdout) {
-  const match = /Total reclaimed space:\s*(\S+)/i.exec(stdout);
+  const match = /^Total(?: reclaimed space)?:\s*(\S+)/im.exec(stdout);
   const bytes = match ? parseSize(match[1]) : NaN;
   return Number.isNaN(bytes) ? null : bytes;
 }
@@ -229,18 +231,20 @@ export function prune(deps, olderThan = DEFAULT_OLDER_THAN, force = false) {
   const lines = [`Free space before: ${formatGb(before)}`];
   let succeeded = 0;
   let recorded = false;
+  let amountsKnown = 0;
   for (const args of pruneSteps(olderThan)) {
     const result = deps.docker(args, PRUNE_TIMEOUT_MS);
     if (result.ok) succeeded += 1;
     const tail = result.ok ? result.stdout.trim().split(/\r?\n/).pop() : failureReason(result, PRUNE_TIMEOUT_MS);
     lines.push(`docker ${args.join(" ")}: ${result.ok ? "ok" : "FAILED"}${tail ? ` (${tail})` : ""}`);
-    // Recorded at the first step that freed something, so a run cut off by the shell's timeout still counts;
+    // Recorded at the first step known to have freed something, so a run cut off by the shell's timeout still counts;
     // a run that freed nothing is not recorded, or it would block the retry with a shorter --older-than.
-    if (result.ok && !recorded && reclaimedBytes(result.stdout) !== 0) {
-      recordPrune(deps);
-      recorded = true;
-    }
+    const freed = result.ok ? reclaimedBytes(result.stdout) : null;
+    if (freed !== null) amountsKnown += 1;
+    if (freed > 0 && !recorded) recorded = recordPrune(deps);
   }
+  // An unreadable amount is unknown, not zero: if no step's amount could be read, record anyway, or the cooldown is lost for good.
+  if (succeeded && !recorded && amountsKnown === 0) recorded = recordPrune(deps);
   if (!succeeded) {
     lines.push("Every prune step failed: nothing was recorded and no trim ran.");
     return { ok: false, text: lines.join("\n") };

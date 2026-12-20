@@ -5,26 +5,37 @@ import { readFileSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-// Docker Desktop's "Disk image location" setting; the key's casing differs between versions.
+// Docker Desktop's "Disk image location" setting, in priority order, compared case-insensitively
+// (casing differs between versions). Docker's docs do not name the keys: unverified against an
+// installed Docker Desktop, taken from community reports.
 const LOCATION_KEYS = ["customwsldistrodir", "datafolder"];
+// settings-store.json replaced settings.json after Docker Desktop 4.34.
+const SETTINGS_FILES = ["settings-store.json", "settings.json"];
 
 export function freeBytes(path, statfs = statfsSync) {
   const info = statfs(path);
   return info.bavail * info.bsize;
 }
 
-export function settingsStorePath(env = process.env, home = homedir()) {
-  return join(env.APPDATA ?? join(home, "AppData", "Roaming"), "Docker", "settings-store.json");
+export function settingsStorePath(env = process.env, home = homedir(), file = SETTINGS_FILES[0]) {
+  return join(env.APPDATA ?? join(home, "AppData", "Roaming"), "Docker", file);
+}
+
+function locationIn(settings) {
+  const byLowerName = new Map(Object.entries(settings).map(([name, value]) => [name.toLowerCase(), value]));
+  const value = LOCATION_KEYS.map((key) => byLowerName.get(key)).find((candidate) => typeof candidate === "string" && candidate.trim());
+  return value ? value.trim() : null;
 }
 
 // The folder the user moved the disk image to, or null (default location, no settings file, an unreadable one).
 export function configuredDiskDir(env = process.env, home = homedir(), readText = (path) => readFileSync(path, "utf8")) {
-  try {
-    const settings = JSON.parse(readText(settingsStorePath(env, home)));
-    const key = Object.keys(settings).find((name) => LOCATION_KEYS.includes(name.toLowerCase()));
-    const value = key ? settings[key] : null;
-    return typeof value === "string" && value.trim() ? value.trim() : null;
-  } catch {
-    return null;
+  for (const file of SETTINGS_FILES) {
+    try {
+      const found = locationIn(JSON.parse(readText(settingsStorePath(env, home, file))));
+      if (found) return found;
+    } catch {
+      // This file is missing or unreadable: try the next.
+    }
   }
+  return null;
 }

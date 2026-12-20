@@ -23,3 +23,16 @@ test("the configured disk image folder comes from the settings file, and anythin
   }
   assert.equal(configuredDiskDir({}, "/h", () => { throw new Error("ENOENT"); }), null);
 });
+
+test("settings.json, Docker Desktop 4.34 and earlier, is read when settings-store.json is absent", () => {
+  const read = (path) => {
+    if (path.endsWith("settings-store.json")) throw new Error("ENOENT");
+    return JSON.stringify({ CustomWslDistroDir: "F:\\Old" });
+  };
+  assert.equal(configuredDiskDir({}, "/h", read), "F:\\Old");
+});
+
+test("the keys are searched by priority, not by their order in the file", () => {
+  const text = JSON.stringify({ DataFolder: "E:\\Data", customWslDistroDir: "D:\\Wsl" });
+  assert.equal(configuredDiskDir({}, "/h", () => text), "D:\\Wsl");
+});

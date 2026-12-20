@@ -307,6 +307,38 @@ test("a prune that frees 0 B is not recorded, so a shorter --older-than can retr
   assert.equal(unknown.stamps.length, 1, "an unreadable amount is recorded rather than lost");
 });
 
+// Docker Desktop's `builder prune` is buildx: it ends with "Total:\t0B", not "Total reclaimed space:".
+const buildxReply = (freed) => ({ ok: true, stdout: `ID\tRECLAIMABLE\nTotal:\t${freed}\n`, stderr: "" });
+const withBuildx = (freed, options) => {
+  const deps = fakeDeps(options);
+  const { docker } = deps;
+  deps.docker = (args, timeout) => (args[0] === "builder" ? (deps.calls.push(args), buildxReply(freed)) : docker(args, timeout));
+  return deps;
+};
+
+test("buildx's Total line is read like docker's reclaimed-space line", () => {
+  assert.equal(reclaimedBytes("ID\tRECLAIMABLE\nTotal:\t0B\n"), 0);
+  assert.equal(reclaimedBytes("Total:\t2.5GB"), 2.5e9);
+});
+
+test("a run where only buildx's Total: 0B is known and nothing else freed is not recorded", () => {
+  const deps = withBuildx("0B", { reclaimed: "0B" });
+  const result = prune(deps);
+  assert.equal(deps.stamps.length, 0);
+  assert.match(result.text, /was not recorded/);
+});
+
+test("a buildx step that freed space records the run, an unreadable step beside zero ones does not", () => {
+  const freed = withBuildx("3GB", { reclaimed: "0B" });
+  prune(freed);
+  assert.equal(freed.stamps.length, 1);
+  const mixed = withBuildx("0B", { reclaimed: "0B" });
+  const { docker } = mixed;
+  mixed.docker = (args, timeout) => (args.join(" ") === "image prune -f" ? { ok: true, stdout: "done\n", stderr: "" } : docker(args, timeout));
+  prune(mixed);
+  assert.equal(mixed.stamps.length, 0, "an unknown step beside known zeros proves nothing freed");
+});
+
 test("the stamp is written once, after the first step that freed something, before the later steps run", () => {
   const deps = fakeDeps();
   const order = [];

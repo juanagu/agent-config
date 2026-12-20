@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as fsSync from "node:fs";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { answer, DEFAULT_MIN_FREE_GB, freeGbAt, lowestDrive, minFreeGb, nudgeText, run, validStamp } from "../.agents/hooks/disk-nudge/disk-nudge.mjs";
@@ -136,4 +137,16 @@ test("a missing settings file or an unreadable image drive leaves the home drive
   assert.equal(lowestDrive({}, "/home", statOf(7), noFile).freeGb, 7);
   const failing = (path) => { if (path !== "/home") throw new Error("gone"); return { bavail: 7, bsize: GB }; };
   assert.deepEqual(lowestDrive({}, "/home", failing, () => movedTo), { name: "home drive", freeGb: 7 });
+});
+
+test("without the disk-space module the home drive is still measured, so the warning still fires", () => {
+  assert.equal(freeGbAt("/home", statOf(3), null), 3);
+  const { mkdirSync, copyFileSync } = fsSync;
+  const root = mkdtempSync(join(tmpdir(), "no-space-module-"));
+  mkdirSync(join(root, "hooks", "disk-nudge"), { recursive: true });
+  copyFileSync(HOOK, join(root, "hooks", "disk-nudge", "disk-nudge.mjs"));
+  copyFileSync(join(repoDir, ".agents", "hooks", "session-answer.mjs"), join(root, "hooks", "session-answer.mjs"));
+  const result = spawnSync(process.execPath, [join(root, "hooks", "disk-nudge", "disk-nudge.mjs"), "--tool", "claude"], { encoding: "utf8", env: { ...process.env, AGENT_CONFIG_DISK_MIN_GB: "100000000" }, timeout: 10_000 });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /home drive has only/);
 });
