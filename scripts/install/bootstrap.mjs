@@ -1,7 +1,8 @@
 // The pure parts of bin/bootstrap.mjs, kept apart so they can be tested without git.
 import { requireValue } from "./args.mjs";
+import { currentBranch } from "./env.mjs";
 import { readJson } from "./json.mjs";
-import { answersFile, savedPinnedRef } from "./prompts.mjs";
+import { answersFile, clearSavedPinnedRef, savedPinnedRef } from "./prompts.mjs";
 
 // `--dir` and `--repo` are the bootstrapper's own; everything else goes to scripts/install.mjs.
 export function parseBootstrapArgs(argv, env = {}) {
@@ -60,9 +61,32 @@ export function pinnedRefOf(repoDir) {
   }
 }
 
+// The value of `--home <value>` or `--home=<value>`, null when absent. The bootstrapper reads
+// nothing else of the installer's flags: the clone's own installer validates them.
+export function homeFromArgs(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--home") return args[i + 1] ?? null;
+    if (args[i].startsWith("--home=")) return args[i].slice("--home=".length) || null;
+  }
+  return null;
+}
+
 // The ref a clone returns to, for the bootstrapper and `install.mjs --update` alike: the one named
 // this run (AGENT_CONFIG_REF, which the bootstrapper sets from --repo url#ref), then the clone's
-// saved pin, then the one its package.json pins.
-export function resolvePinnedRef(repoDir, home) {
-  return process.env.AGENT_CONFIG_REF || savedPinnedRef(answersFile(home), repoDir) || pinnedRefOf(repoDir);
+// saved pin, then the one its package.json pins. The saved pin only returns a detached clone to
+// its tag: a clone the user moved onto another branch has outgrown it, so it is dropped, once,
+// and neither refuses nor warns. `ignoreSaved` is a run that named the repo without a ref.
+export function resolvePinnedRef(repoDir, home, { ignoreSaved = false } = {}) {
+  if (process.env.AGENT_CONFIG_REF) return process.env.AGENT_CONFIG_REF;
+  const saved = ignoreSaved ? null : savedPinnedRef(answersFile(home), repoDir);
+  if (saved && usableSavedPin(repoDir, home, saved)) return saved;
+  return pinnedRefOf(repoDir);
+}
+
+function usableSavedPin(repoDir, home, saved) {
+  const branch = currentBranch(repoDir);
+  if (!branch || branch === saved) return true;
+  clearSavedPinnedRef(answersFile(home), repoDir);
+  console.log(`${repoDir} is on branch ${branch}, so its saved pin ${saved} is dropped.`);
+  return false;
 }

@@ -37,7 +37,7 @@ export function linkRepoAgents(linker, repoDir, { dir, source }) {
   result.left.push(...swept.left);
   for (const name of readdirSync(dir)) {
     if (names.includes(name)) continue;
-    const outcome = linker.forgetCopy(join(dir, name), sourceDir);
+    const outcome = linker.forgetCopy(join(dir, name), sourceDir, dir);
     if (outcome === "removed") result.removed.push(name);
     if (outcome === "edited") result.edited.push(name);
   }

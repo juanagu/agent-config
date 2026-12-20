@@ -7,7 +7,8 @@ import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { offerCodegraph, offerRtk } from "../scripts/install/global.mjs";
 import { createLinker, removeLink } from "../scripts/install/link.mjs";
-import { samePath } from "../scripts/install/paths.mjs";
+import { sha256 } from "../scripts/install/json.mjs";
+import { samePath, toPosix } from "../scripts/install/paths.mjs";
 import { FIXTURE_FILES, FIXTURE_SKILLS, freshDir, makeFixtureClone } from "./support/fixture-clone.mjs";
 
 const posix = (path) => path.split(sep).join("/");
@@ -617,7 +618,16 @@ test("an old single answer is copied into the rule's own key once, and marked", 
   writeJson(answersFile(home), { context7: false });
   writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
   assert.equal(run().status, 0);
-  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7Rule: false, context7Migrated: true });
+  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
+});
+
+test("an old no to the server stays the server answer, and an old yes is forgotten", (t) => {
+  const { home, run } = stubClaudeAtRealHome(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(answersFile(home), { context7: false });
+  assert.equal(run().status, 0);
+  assert.equal(answers(home).context7, false, "the declined third-party server is not asked again");
+  assert.equal(answers(home).context7Rule, false);
 });
 
 test("an old yes may have meant the rule alone: it migrates to the rule, and the absent server is not added unasked", (t) => {
@@ -1347,6 +1357,23 @@ test("--global --mode writes the machine's default, and an unknown mode fails be
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /Unknown mode relaxed\. Known: poc, startup, enterprise/);
   assert.deepEqual(readdirSync(untouched), []);
+});
+
+test("a copy with no recorded origin is removed when it is still ours under the agents folder, listed when edited", (t) => {
+  const dir = freshDir(t);
+  const source = join(freshDir(t), "agents");
+  mkdirSync(source);
+  writeFileSync(join(dir, "old.md"), "old");
+  writeFileSync(join(dir, "mine.md"), "mine");
+  writeFileSync(join(dir, "elsewhere.md"), "x");
+  const copies = { [toPosix(join(dir, "old.md"))]: sha256("old"), [toPosix(join(dir, "mine.md"))]: sha256("mine"), [toPosix(join(dir, "elsewhere.md"))]: sha256("x") };
+  const linker = createLinker(dir, copies, {}, {}, {});
+  writeFileSync(join(dir, "mine.md"), "edited");
+  assert.equal(linker.forgetCopy(join(dir, "old.md"), source, dir), "removed");
+  assert.ok(!existsSync(join(dir, "old.md")));
+  assert.equal(linker.forgetCopy(join(dir, "mine.md"), source, dir), "edited");
+  assert.ok(existsSync(join(dir, "mine.md")));
+  assert.equal(linker.forgetCopy(join(dir, "elsewhere.md"), source, join(dir, "agents")), false, "outside the agents folder it is not ours");
 });
 
 test("a copy is forgotten only by the clone that made it", (t) => {

@@ -158,6 +158,12 @@ function remoteDefaultBranch(repoDir) {
   return result.status === 0 ? (result.stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD/m)?.[1] ?? null) : null;
 }
 
+// The branch HEAD is on, or null when it is detached (a clone pinned to a tag).
+export function currentBranch(repoDir) {
+  const result = git(repoDir, ["symbolic-ref", "--short", "-q", "HEAD"]);
+  return result.status === 0 ? result.stdout.trim() || null : null;
+}
+
 export function gitOriginUrl(repoDir) {
   const result = git(repoDir, ["remote", "get-url", "origin"]);
   return result.status === 0 ? result.stdout.trim() : null;

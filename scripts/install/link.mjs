@@ -151,9 +151,13 @@ export function createLinker(toolDir, copies = {}, imports = {}, links = {}, ori
   // removed: an edit, a folder or a link the user put there is theirs. Returns "removed", "edited"
   // (a changed file, left and to be listed) or false. Only a copy made from `sourceDir` is this
   // clone's: the record is shared by every clone, and another's copies are not ours to remove.
-  function forgetCopy(path, sourceDir) {
+  // A copy recorded before origins existed has no origin: it is ours when it sits in `folder`, this
+  // tool's agents folder, and still holds what we wrote.
+  function forgetCopy(path, sourceDir, folder) {
     const key = toPosix(path);
-    if (!(key in copies) || !isUnder(origins[key], sourceDir)) return false;
+    if (!(key in copies)) return false;
+    const madeHere = key in origins ? isUnder(origins[key], sourceDir) : Boolean(folder) && isUnder(key, folder);
+    if (!madeHere) return false;
     const stat = lstat(path);
     const ours = isOurCopy(path, stat);
     delete copies[key];

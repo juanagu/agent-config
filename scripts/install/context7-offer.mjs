@@ -14,12 +14,12 @@ const RULE_KEY = "context7Rule";
 const MIGRATED_KEY = "context7Migrated";
 
 // Before the rule had its own question, one answer covered both: a saved no to the server was a
-// no to the rule. Carried over once, into the rule's own key; a yes may have meant the rule alone, so the server is asked again.
+// no to the rule. Carried over once, into the rule's own key; a yes may have meant the rule alone, so the server is asked again, while a no stays the server answer.
 function migrateSingleAnswer(prompter) {
   const old = prompter.earlier(SERVER_KEY);
   if (old === null || prompter.earlier(MIGRATED_KEY) !== null) return;
   if (prompter.earlier(RULE_KEY) === null) prompter.decide(RULE_KEY, old);
-  prompter.forget(SERVER_KEY);
+  if (old) prompter.forget(SERVER_KEY);
   prompter.decide(MIGRATED_KEY, true);
 }
 
