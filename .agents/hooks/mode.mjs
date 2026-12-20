@@ -11,6 +11,10 @@ export const MODES = ["poc", "startup", "enterprise"];
 // predates modes, products included.
 export const MACHINE_MODES = ["startup", "enterprise"];
 export const DEFAULT_MODE = "startup";
+// Merge autonomy (AGENTS.md, Modes; docs/adr/0010-merge-autonomy.md): a second key in a project's
+// file, never the machine's. "merge" lets the agent push, open, review and merge its own PRs.
+export const AUTONOMY_LEVELS = ["ask", "merge"];
+export const DEFAULT_AUTONOMY = "ask";
 export const PROJECT_MODE_FILE = join(".agents", "mode.json");
 export const GIT_UNREADABLE = "unreadable (git did not answer)";
 const GIT_PATH = ".agents/mode.json";
@@ -30,15 +34,27 @@ export function setDeadline(ms) {
   deadline = Date.now() + ms;
 }
 
-// { mode } when the text names one of `allowed`; { invalid } with what it holds otherwise.
+// { mode } when the text names one of `allowed`; { invalid } with what it holds otherwise. An
+// `autonomy` key comes back as { autonomy } when it names a level, { autonomyInvalid } when not.
 export function parseModeText(text, allowed = MODES) {
-  let value;
+  let parsed;
   try {
-    value = JSON.parse(text.replace(/^﻿/, ""))?.mode;
+    parsed = JSON.parse(text.replace(/^﻿/, ""));
   } catch {
     return { invalid: "not valid JSON" };
   }
-  return allowed.includes(value) ? { mode: value } : { invalid: JSON.stringify(value ?? null) };
+  const value = parsed?.mode;
+  if (!allowed.includes(value)) return { invalid: JSON.stringify(value ?? null) };
+  if (parsed.autonomy === undefined) return { mode: value };
+  return AUTONOMY_LEVELS.includes(parsed.autonomy) ? { mode: value, autonomy: parsed.autonomy } : { mode: value, autonomyInvalid: JSON.stringify(parsed.autonomy) };
+}
+
+// The project's merge autonomy from what its file holds (trunk's copy in a repo): only a file that
+// names a valid mode can grant it, so a broken file never relaxes a rule.
+export function resolveAutonomy(project) {
+  if (!project?.mode) return { autonomy: DEFAULT_AUTONOMY, invalid: null };
+  if (project.autonomyInvalid) return { autonomy: DEFAULT_AUTONOMY, invalid: project.autonomyInvalid };
+  return { autonomy: project.autonomy ?? DEFAULT_AUTONOMY, invalid: null };
 }
 
 // null when the file is missing; otherwise what parseModeText makes of it.

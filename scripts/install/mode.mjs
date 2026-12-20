@@ -17,7 +17,7 @@ import {
   readModeFile,
   trunkOf,
 } from "../../.agents/hooks/mode.mjs";
-import { writeJson } from "./json.mjs";
+import { readJson, writeJson } from "./json.mjs";
 import { askChoice, canPrompt } from "./prompts.mjs";
 
 const PROJECT_SUMMARY = "poc: a throwaway with no real users or data, commits on trunk allowed; startup: real users, the standards as written; enterprise: regulated or multi-team, stricter";
@@ -79,9 +79,19 @@ async function setMode(file, flags, { question, choices, read, fallback, applies
   }
   if (current?.mode === mode) return null;
   mkdirSync(dirname(file), { recursive: true });
-  writeJson(file, { mode });
+  writeJson(file, { ...otherKeys(file), mode });
   console.log(`Set ${label} to ${mode} in ${file}.`);
   return mode;
+}
+
+// The file's other keys (merge autonomy), kept when the mode changes; none when it doesn't parse.
+function otherKeys(file) {
+  try {
+    const value = readJson(file);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
 }
 
 // A file that names a mode is kept unless --ask, whose Enter keeps it too; a missing or broken

@@ -5,7 +5,7 @@ description: "The review loop and the merge gate: when a branch's review has con
 
 # Merge gate
 
-Merging is the user's call unless their standards grant it to the agent. Where they do, this is the gate. A poc has no gate: work lands on trunk (`AGENTS.md`, Modes). In enterprise mode a merge also needs a human's approval on the PR, whatever the agent was granted. It exists because a PR merged on a hunch ("CI is probably fine", "one more pass would find nothing") is how a broken main reaches a demo.
+Merging is the user's call unless the project grants the agent merge autonomy (`"autonomy": "merge"` in `.agents/mode.json` on trunk; `AGENTS.md`, Modes) or its standards grant merge rights. Where they do, this is the gate. A poc has no gate: work lands on trunk (`AGENTS.md`, Modes). In enterprise mode a merge also needs a human's approval on the PR, whatever the agent was granted. It exists because a PR merged on a hunch ("CI is probably fine", "one more pass would find nothing") is how a broken main reaches a demo.
 
 ## The review loop is bounded
 
@@ -25,3 +25,13 @@ Merging is the user's call unless their standards grant it to the agent. Where t
 3. **You've re-run the checks yourself**, the e2e specs the change touches included, on a local branch equal to `origin/<branch>` (`git log origin/<branch>..HEAD` lists nothing): a merge takes the remote head, so an unpushed fix would be left out. Where the repo vendors another service's contract, fetch the producer clone (`git -C <producer clone> fetch`), then re-run `contracts:check` right before merging: main may have moved since the last push, and drift on main blocks deploys. Order of producer and consumer changes: "Contracts aren't refactors" in the standards.
 
 Then squash-merge and delete the branch.
+
+## With merge autonomy
+
+The session-start hook says when the project grants it. Then the agent runs this whole skill and merges without asking:
+
+- **The two-round stop gives way.** Keep fixing the main-path bugs each medium round finds, with a fresh agent per round, until the loop converges; rare-path findings go to issues as always. Stop and bring the user the list only when a main-path bug survives two fix attempts (the standards' hand-back rule), or when a finding is a design question on a main path. A design question on a rare path goes to an issue for the user and doesn't hold the merge.
+- **Post the review before merging**, as the approval GitHub won't let the agent give a PR its own account opened: `gh pr review <n> --comment --body-file <file>`, naming the passes run and their levels, what they found and what was fixed, the issues filed for the rest, the acceptance criteria met, and the checks re-run.
+- **Never bypass protection.** No `gh pr merge --admin`. If the branch rules need an approval or a check the agent can't supply, the merge is the user's: say what is missing.
+- **In enterprise mode, stop at the merge** and ask for the human approval the mode requires.
+- **Report each merge** in the session's report, with the PR, the review comment and the issues filed, so the user can still reverse it.

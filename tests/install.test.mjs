@@ -1021,6 +1021,10 @@ test("--project --mode writes the project's mode and copies the resolver the gua
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "poc" }, "keeps the mode");
   assert.equal(project(clone, dir, "--tool", "claude", "--mode", "enterprise").status, 0);
   assert.deepEqual(readJson(modeFileIn(dir)), { mode: "enterprise" }, "--mode changes it");
+
+  writeFileSync(modeFileIn(dir), JSON.stringify({ mode: "enterprise", autonomy: "merge" }));
+  assert.equal(project(clone, dir, "--tool", "claude", "--mode", "startup").status, 0);
+  assert.deepEqual(readJson(modeFileIn(dir)), { mode: "startup", autonomy: "merge" }, "a new mode keeps the merge autonomy");
 });
 
 test("--project into a folder inside a repository writes the mode at the repository's root, where it is read", (t) => {
