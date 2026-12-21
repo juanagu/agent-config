@@ -7,16 +7,30 @@ import { newScan, scanComment, scanContinuation, scanEscape, scanHereString, sca
 
 // What may stand between a separator and a `( … )` group.
 const BEFORE_GROUP = /^(?:(?:if|then|elif|else|while|until|do|time|-p|!|\{|coproc)(?:\s+|$)|!)*$/;
-const CASE_HEAD = /^(?:(?:then|else|do|!|\{)\s+)*case\s/;
+const CASE_HEAD = /^(?:(?:if|then|elif|else|while|until|do|time|!|\{)\s+)*case\s[\s\S]*?\sin(?=\s|$)/;
+const ESAC = /^esac(?!\w)/;
 
-function opensGroup(before) {
-  const text = before.trim();
-  return BEFORE_GROUP.test(text) || (/\sin$/.test(text) && CASE_HEAD.test(text));
+// Keeps `s.open`, the groups and `case`s still open, so the `)` that ends a pattern is told from a group's. A `case` is
+// `pattern` from its `in` or a `;;` until that `)`. Asked where a command ends or a bracket opens.
+function noteCase(s) {
+  const text = s.current.trim();
+  if (!s.noted && CASE_HEAD.test(text)) {
+    s.open.push({ kind: "case", pattern: true });
+    s.noted = true;
+  } else if (!s.noted && ESAC.test(text) && s.open.at(-1)?.kind === "case") {
+    s.open.pop();
+    s.noted = true;
+  }
 }
 
-// `endedBy` is what followed the command: `(` and `)` for a group, `&` for a background list, `;` for any end of a
-// list (a line break too), and "chain" for `&&`, `||`, a pipe or a block, after which the same list goes on.
+const inPattern = (s) => Boolean(s.open.at(-1)?.pattern);
+
+// `endedBy` is what followed the command: `(` and `)` for a group, `()` for a function's name, "pattern" for the `)` of
+// a `case` pattern, `{` and `}` for a PowerShell block, `&` for a background list, `;` for any end of a list (a line
+// break too), and "chain" for `&&`, `||` or a pipe, after which the same list goes on.
 function endCommand(s, next, endedBy) {
+  noteCase(s);
+  s.noted = false;
   s.segments.push({ text: s.current.trim(), nested: s.nested, stdin: [], endedBy });
   s.current = "";
   s.nested = [];
@@ -32,30 +46,46 @@ function scanNested(s) {
   return true;
 }
 
+function closeParen(s) {
+  const top = s.open.at(-1);
+  if (top?.pattern) {
+    top.pattern = false;
+    return endCommand(s, s.i + 1, "pattern");
+  }
+  if (top?.kind !== "group") return endCommand(s, s.i + 1, "chain");
+  s.open.pop();
+  return endCommand(s, s.i + 1, ")");
+}
+
 const EMPTY_PARENS = /\(\s*\)/y;
 
 // `f() { … }` defines a function, whose body is read as commands. `((` is arithmetic, or two groups: read apart, so
 // that its `<<` opens no heredoc here.
 function scanParen(s) {
-  if (s.ch === ")") return endCommand(s, s.i + 1, ")");
-  if (s.ch !== "(") return false;
+  if (s.ch !== "(" && s.ch !== ")") return false;
   s.spend();
+  noteCase(s);
+  if (s.ch === ")") return closeParen(s);
+  if (inPattern(s)) return endCommand(s, s.i + 1, "chain");
   EMPTY_PARENS.lastIndex = s.i;
-  if (!s.powershell && EMPTY_PARENS.test(s.command)) return endCommand(s, EMPTY_PARENS.lastIndex, "chain");
-  if (!s.powershell && s.command[s.i + 1] !== "(" && opensGroup(s.current)) return endCommand(s, s.i + 1, "(");
+  if (!s.powershell && EMPTY_PARENS.test(s.command)) return endCommand(s, EMPTY_PARENS.lastIndex, "()");
+  if (!s.powershell && s.command[s.i + 1] !== "(" && BEFORE_GROUP.test(s.current.trim())) {
+    s.open.push({ kind: "group" });
+    return endCommand(s, s.i + 1, "(");
+  }
   const end = scanSubstitution(s.command, s.i + 1, s.powershell);
   s.nested.push(s.command.slice(s.i + 1, end));
   take(s, s.command.slice(s.i, end + 1));
   return true;
 }
 
-// A PowerShell block (`if ($?) { … }`, `% { … }`). A `{` inside a word (`@{…}`, `${x}`) opens none.
+// A PowerShell block (`if ($?) { … }`, `% { … }`). A `{` inside a word (`@{…}`, `${x}`) opens none, and has its own `}`.
 function scanBlock(s) {
-  if (!s.powershell) return false;
-  if (s.ch === "{" && (s.i === 0 || /[\s;|&)}]/.test(s.command[s.i - 1]))) s.blocks++;
-  else if (s.ch === "}" && s.blocks > 0) s.blocks--;
-  else return false;
-  return endCommand(s, s.i + 1, "chain");
+  if (!s.powershell || (s.ch !== "{" && s.ch !== "}")) return false;
+  if (s.ch === "}") return s.braces.pop() === "block" && endCommand(s, s.i + 1, "}");
+  const opens = s.i === 0 || /[\s;|&){}]/.test(s.command[s.i - 1]);
+  s.braces.push(opens ? "block" : "word");
+  return opens && endCommand(s, s.i + 1, "{");
 }
 
 function scanHeredocOpener(s) {
@@ -85,6 +115,12 @@ function scanHeredocBodies(s) {
 const CHAINS = ["&&", "||", "|&"];
 
 function scanEnd(s) {
+  if (!s.powershell && (s.command.startsWith(";;", s.i) || s.command.startsWith(";&", s.i))) {
+    endCommand(s, s.i + 2, ";");
+    if (s.command[s.i] === "&") s.i++;
+    if (s.open.at(-1)?.kind === "case") s.open.at(-1).pattern = true;
+    return true;
+  }
   if (CHAINS.some((mark) => s.command.startsWith(mark, s.i))) return endCommand(s, s.i + 2, "chain");
   const previous = s.command[s.i - 1];
   // `>|` is a redirection, and so are `2>&1`, `<&3` and `&>`.
@@ -98,7 +134,7 @@ const STEPS = [scanContinuation, scanHereString, scanEscape, scanInsideQuote, sc
 // The commands of a line in order: `{ text, nested, stdin, endedBy }`, where `nested` holds what each `( … )` in an
 // argument runs and `stdin` the heredoc bodies it could read. `spend` throws when the time to read the line is up.
 export function splitCommands(command, shell = "bash", spend = () => {}) {
-  const s = { ...newScan(command, shell), nested: [], heredocs: [], blocks: 0, spend };
+  const s = { ...newScan(command, shell), nested: [], heredocs: [], open: [], noted: false, braces: [], spend };
   while (s.i < command.length) {
     s.ch = command[s.i];
     STEPS.find((step) => step(s));

@@ -6,17 +6,17 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 const POWERSHELL_VARIABLE = /^(?:\[[^\]]+\])?\$[\w:{}.]+$/;
 const POWERSHELL_ASSIGNMENT = /^(?:\[[^\]]+\])?\$[\w:{}.]+\+?=/;
 
-// Programs that run the command in their arguments: the options that take the next word, and how many words of
-// their own come before the command.
-const wrapper = (values = "", own = 0) => ({ values: new Set(values.split(" ").filter(Boolean)), own });
+// Programs that run the command in their arguments: the options that take the next word, how many words of their own
+// come before the command, and which options name the folder it runs in or hold it as one string.
+const wrapper = (values = "", { own = 0, folder = [], script = [] } = {}) => ({ values: new Set([...values.split(" ").filter(Boolean), ...folder, ...script]), own, folder, script });
 const WRAPPERS = new Map([
-  ["sudo", wrapper("-u -g -h -p -C -T -r -t -D -R -U --user --group --host --prompt --chdir --chroot")],
+  ["sudo", wrapper("-u -g -h -p -C -T -r -t -R -U --user --group --host --prompt --chroot", { folder: ["-D", "--chdir"] })],
   ["doas", wrapper("-u -C")],
-  ["env", wrapper("-u -C -P --unset --chdir")],
+  ["env", wrapper("-u -P --unset", { folder: ["-C", "--chdir"], script: ["-S", "--split-string"] })],
   ["time", wrapper("-f -o --format --output")],
-  ["timeout", wrapper("-k -s --kill-after --signal", 1)],
-  ["gtimeout", wrapper("-k -s --kill-after --signal", 1)],
-  ["flock", wrapper("-w -E --timeout --conflict-exit-code", 1)],
+  ["timeout", wrapper("-k -s --kill-after --signal", { own: 1 })],
+  ["gtimeout", wrapper("-k -s --kill-after --signal", { own: 1 })],
+  ["flock", wrapper("-w -E --timeout --conflict-exit-code", { own: 1, script: ["-c", "--command"] })],
   ["nice", wrapper("-n --adjustment")],
   ["ionice", wrapper("-c -n -p --class --classdata")],
   ["stdbuf", wrapper("-i -o -e --input --output --error")],
@@ -34,20 +34,40 @@ const WRAPPERS = new Map([
 // The program's own name: no folder, no Windows suffix, and in lower case, since macOS and Windows run `GIT` too.
 export const programName = (word) => (word ?? "").replace(/^.*[\\/]/s, "").replace(/\.(?:exe|cmd)$/i, "").toLowerCase();
 
-function afterWrapper(words, start, { values, own }) {
-  let i = start + 1;
-  let left = own;
-  for (; i < words.length; i++) {
-    if (values.has(words[i])) i++;
-    else if (words[i].startsWith("-") || ASSIGNMENT.test(words[i])) continue;
-    else if (left-- <= 0) break;
+// The option of a word that takes a value, and the value when it is attached (`--chdir=x`, `-Cx`): in a short cluster
+// the first letter that takes one has the rest of the word, or the next word when it is last (`-iu me`).
+function valueOption(word, values) {
+  if (word.startsWith("--")) {
+    const [flag, ...inline] = word.split("=");
+    return values.has(flag) ? { flag, attached: inline.length ? inline.join("=") : null } : null;
   }
-  return i;
+  const at = [...word.slice(1)].findIndex((letter) => values.has(`-${letter}`));
+  return at < 0 ? null : { flag: `-${word[at + 1]}`, attached: word.slice(at + 2) || null };
 }
 
 // What xargs adds from its input stands as one argument nobody can read from the line.
-const FROM_INPUT = "{}";
-const placesInput = (words) => words.some((word) => /^(?:-I|-J|--replace)/.test(word));
+export const FROM_INPUT = "{}";
+
+// The options of the wrapper at `start`, by flag, and the index of the command after them.
+function readWrapper(words, start, { values, own }) {
+  const options = [];
+  let left = own;
+  let i = start + 1;
+  for (; i < words.length; i++) {
+    const word = words[i];
+    const option = word.startsWith("-") ? valueOption(word, values) : null;
+    if (option) options.push({ flag: option.flag, value: option.attached ?? words[++i] ?? "" });
+    else if (!word.startsWith("-") && !ASSIGNMENT.test(word) && left-- <= 0) break;
+  }
+  return { options, next: i };
+}
+
+// xargs puts its input where its placeholder is (`-I %`), or at the end.
+function placeInput(words, options) {
+  const placeholder = options.find(({ flag }) => ["-I", "-J", "--replace"].includes(flag))?.value;
+  if (placeholder) return words.map((word) => (word === placeholder ? FROM_INPUT : word));
+  return words.length ? [...words, FROM_INPUT] : words;
+}
 
 // `$out = git push` and `$out=git push`: PowerShell runs what is right of the `=`.
 function skipPowershellAssignment(words) {
@@ -56,39 +76,43 @@ function skipPowershellAssignment(words) {
   return rest === words[0] ? words : [rest, ...words.slice(1)].filter(Boolean);
 }
 
-// The words of a command from the program it really runs on.
-export function runWords(allWords, shell = "bash") {
-  const words = shell === "powershell" ? skipPowershellAssignment(allWords) : allWords;
-  let i = 0;
-  let fromInput = false;
-  while (i < words.length) {
-    const wrapping = WRAPPERS.get(programName(words[i]));
-    if (KEYWORDS.has(words[i]) || ASSIGNMENT.test(words[i])) i++;
-    else if (words[i] === "function") i += 2;
+// A command from the program it really runs on: its `words`, the `folders` its wrappers move to first (`env -C x`), and the
+// `script` one of them holds as a string (`flock f -c "…"`).
+export function readRun(allWords, shell = "bash") {
+  let words = shell === "powershell" ? skipPowershellAssignment(allWords) : allWords;
+  const folders = [];
+  while (words.length) {
+    const name = programName(words[0]);
+    const wrapping = WRAPPERS.get(name);
+    if (KEYWORDS.has(words[0]) || ASSIGNMENT.test(words[0])) words = words.slice(1);
+    else if (words[0] === "function") words = words.slice(2);
     else if (wrapping) {
-      const next = afterWrapper(words, i, wrapping);
-      if (programName(words[i]) === "xargs") fromInput = !placesInput(words.slice(i, next));
-      i = next;
+      const { options, next } = readWrapper(words, 0, wrapping);
+      const rest = words.slice(next);
+      folders.push(...options.filter(({ flag }) => wrapping.folder.includes(flag)).map(({ value }) => value));
+      const script = options.find(({ flag }) => wrapping.script.includes(flag));
+      if (script) return { words: [], folders, script: [script.value, ...rest].join(" ") };
+      words = name === "xargs" ? placeInput(rest, options) : rest;
     } else break;
   }
-  const run = words.slice(i);
-  return fromInput && run.length ? [...run, FROM_INPUT] : run;
+  return { words, folders, script: null };
 }
 
 const POSIX_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish"]);
 const POWERSHELLS = new Set(["pwsh", "powershell"]);
 const EVALS = new Set(["eval", "iex", "invoke-expression"]);
-const SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]);
+// `-o pipefail`, also at the end of a cluster (`-euo pipefail`).
+const SHELL_VALUE_FLAG = /^(?:[-+][a-zA-Z]*[oO][a-zA-Z]*|--rcfile|--init-file)$/;
 
 // `bash -lc "…"`; without a command or a script file, a shell runs its input.
 function posixScripts(args, stdin) {
   let hasCommand = false;
   let readsInput = false;
   for (let i = 0; i < args.length; i++) {
-    if (SHELL_VALUE_FLAGS.has(args[i])) i++;
-    else if (/^[-+]/.test(args[i])) {
+    if (/^[-+]/.test(args[i])) {
       hasCommand ||= /^-[a-zA-Z]*c/.test(args[i]);
       readsInput ||= /^-[a-zA-Z]*s/.test(args[i]);
+      if (SHELL_VALUE_FLAG.test(args[i])) i++;
     } else return hasCommand ? [args[i]] : readsInput ? stdin : [];
   }
   return hasCommand ? [] : stdin;
@@ -104,12 +128,13 @@ function powershellScripts(name, args) {
 }
 
 // The command lines a command runs through a shell or `eval`, each with the shell that reads it.
-export function shellScripts(words, stdin, shell) {
+export function shellScripts({ words, script }, stdin, shell) {
+  if (script !== null) return [{ text: script, shell: "bash" }];
   const name = programName(words[0]);
   const args = words.slice(1);
   if (EVALS.has(name)) return [{ text: args.join(" "), shell }];
   if (POSIX_SHELLS.has(name)) return posixScripts(args, stdin).map((text) => ({ text, shell: "bash" }));
   if (POWERSHELLS.has(name)) return powershellScripts(name, args).map((text) => ({ text, shell: "powershell" }));
-  const run = name === "cmd" ? args.findIndex((arg) => /^\/[ck]$/i.test(arg)) : -1;
+  const run = name === "cmd" ? args.findIndex((arg) => /^\/{1,2}[ck]$/i.test(arg)) : -1;
   return run < 0 ? [] : [{ text: args.slice(run + 1).join(" "), shell: "bash" }];
 }

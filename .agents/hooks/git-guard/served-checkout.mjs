@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { CONFIG_HINT } from "./config.mjs";
+import { FROM_INPUT } from "./programs.mjs";
 import { pathKey } from "./path-key.mjs";
 import { isRef } from "./repo.mjs";
 import { positionals } from "./shell-parse.mjs";
@@ -45,6 +46,7 @@ export function stashInServedReason(toplevel, trunk) {
 }
 
 // The branch a `switch`/`checkout` lands on, or null when it only touches files.
+// What xargs hands to `git checkout` is read as file names (`git diff --name-only | xargs git checkout`).
 // "-" (the previous branch) and a branch that exists only on origin both count as a switch.
 export function switchTarget(dir, sub, rest) {
   if (rest.includes("--") || rest.includes("-p") || rest.includes("--patch")) return null;
@@ -54,6 +56,7 @@ export function switchTarget(dir, sub, rest) {
   if (sub === "switch") return args[0] ?? null;
   if (args.length !== 1) return null;
   const [arg] = args;
+  if (arg === FROM_INPUT) return null;
   const looksLikeBranch = arg === "-" || isRef(dir, arg) || isRef(dir, `origin/${arg}`) || !existsSync(path.resolve(dir, arg));
   return looksLikeBranch ? arg : null;
 }

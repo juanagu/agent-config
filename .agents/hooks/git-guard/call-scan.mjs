@@ -3,6 +3,7 @@
 // rules. A rule supplies `find(word)` (the match a word makes, or null) and `reason(raws, index, match)`;
 // this file knows no CLI. Fail closed: a declared word is a call wherever it sits.
 import path from "node:path";
+import { splitCommands } from "./commands.mjs";
 import { foldContinuations, splitSegments } from "./segments.mjs";
 import { rawWords } from "./quote-scan.mjs";
 import { HEREDOC, substitutionTexts } from "./substitutions.mjs";
@@ -165,11 +166,19 @@ function segmentReason(segment, calls, shell) {
   return null;
 }
 
-// Some patterns here and in env-mentions.mjs take time that grows with the square of the line, and a hook that outlasts its timeout lets
-// the command run. A longer line that names a guarded CLI is refused by the error (fail-closed.mjs).
+// Some patterns here and in env-mentions.mjs take time that grows with the square of the line, and a hook that outlasts
+// its timeout lets the command run. A line whose commands are longer than this, heredoc bodies aside (a long file
+// written with `cat <<EOF`), is refused by the error when it names a guarded CLI (fail-closed.mjs).
 const LONGEST_LINE = 50_000;
-export function assertReadable(commandLine) {
-  if (commandLine.length > LONGEST_LINE) throw new Error("the line is too long to read");
+const MEASURE_MS = 3000;
+export function assertReadable(commandLine, shell) {
+  if (commandLine.length <= LONGEST_LINE) return;
+  const deadline = Date.now() + MEASURE_MS;
+  const tooLong = () => {
+    throw new Error("the line is too long to read");
+  };
+  const commands = splitCommands(commandLine, shell, () => Date.now() > deadline && tooLong());
+  if (commands.reduce((total, { text }) => total + text.length, 0) > LONGEST_LINE) tooLong();
 }
 
 // The first reason `calls` gives for a call anywhere in the line, or null.

@@ -81,6 +81,6 @@ function callReason(raws, start, rule) {
 // The reason to refuse a whole command line, or null.
 export function environmentReason(command, rules, shell = "bash") {
   if (!rules.length || !mentionsDeclared(foldContinuations(command, shell), rules)) return null;
-  assertReadable(command);
+  assertReadable(command, shell);
   return scanCommandLine(command, { find: (word) => ruleFor(rules, word), reason: callReason }, shell);
 }

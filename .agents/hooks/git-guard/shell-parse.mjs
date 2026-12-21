@@ -31,24 +31,35 @@ export function newDirectoryState(cwd) {
   return { current: toNativePath(cwd), previous: null, stack: [] };
 }
 
+// A folder only the shell can resolve (`$REPO`, `$(dirname "$0")/..`). Every relative step from it stays unknown.
+const UNKNOWN_FOLDER = path.resolve("/", "$unknown");
+export const isUnknownFolder = (dir) => dir === UNKNOWN_FOLDER;
+
+export function stepInto(dir, target) {
+  const native = toNativePath(target);
+  if (/[$`]/.test(native)) return UNKNOWN_FOLDER;
+  return isUnknownFolder(dir) && !path.isAbsolute(native) ? dir : path.resolve(dir, native);
+}
+
 // Follows cd, pushd/popd and their PowerShell forms (`Set-Location -Path x`, `Push-Location -LiteralPath x`,
 // `Pop-Location`), `cd -` and a bare `cd`, so a later git in the same command is checked where it runs.
-// Returns true when the segment was a directory change.
-export function moveDirectory(dirs, toks) {
+// Returns the new state, or null when the command is no directory change.
+export function moveDirectory(from, toks) {
+  const dirs = { ...from, stack: [...from.stack] };
   const [cmd, ...args] = toks;
   const enter = (target) => {
     dirs.previous = dirs.current;
     dirs.current = target;
-    return true;
+    return dirs;
   };
   if (POP_COMMANDS.has(cmd)) return enter(dirs.stack.pop() ?? dirs.current);
-  if (!CD_COMMANDS.has(cmd)) return false;
+  if (!CD_COMMANDS.has(cmd)) return null;
   const arg = args.find((t) => !t.startsWith("-") || t === "-");
   if (PUSH_COMMANDS.has(cmd) && arg === undefined) {
     // Bash's pushd swaps the top two; PowerShell's Push-Location pushes the current location and stays.
     if (cmd === "Push-Location") {
       dirs.stack.push(dirs.current);
-      return true;
+      return dirs;
     }
     const top = dirs.stack.pop() ?? dirs.current;
     dirs.stack.push(dirs.current);
@@ -56,27 +67,5 @@ export function moveDirectory(dirs, toks) {
   }
   if (PUSH_COMMANDS.has(cmd)) dirs.stack.push(dirs.current);
   if (arg === "-") return enter(dirs.previous ?? dirs.current);
-  return enter(arg === undefined ? homedir() : path.resolve(dirs.current, toNativePath(arg)));
-}
-
-const copyOf = ({ current, previous, stack }) => ({ current, previous, stack: [...stack] });
-
-// Undoes the directory changes that end with a subshell: a bash `( … )`, and the list a single `&` sends to the
-// background (`cd app && npm run dev & git push`). Returns the function to call with what ended each command
-// (commands.mjs). A PowerShell group or job changes nothing here: its `( … )` runs in the same session.
-export function followScopes(dirs, shell) {
-  if (shell === "powershell") return () => {};
-  const open = [];
-  let listStart = copyOf(dirs);
-  return (endedBy) => {
-    if (endedBy === "(") {
-      open.push({ dirs: copyOf(dirs), listStart });
-      listStart = copyOf(dirs);
-    } else if (endedBy === ")" && open.length) {
-      const outer = open.pop();
-      Object.assign(dirs, outer.dirs);
-      listStart = outer.listStart;
-    } else if (endedBy === "&") Object.assign(dirs, copyOf(listStart));
-    else if (endedBy === ";") listStart = copyOf(dirs);
-  };
+  return enter(arg === undefined ? homedir() : stepInto(dirs.current, arg));
 }

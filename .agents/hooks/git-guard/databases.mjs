@@ -221,7 +221,7 @@ function mentionsCall(command, rules) {
 // The reason to refuse a whole command line, or null.
 export function databaseReason(command, rules, shell = "bash", processEnv = process.env) {
   if (!rules.length || !mentionsCall(foldContinuations(command, shell), rules)) return null;
-  assertReadable(command);
+  assertReadable(command, shell);
   const lineMentionsEnv = changesCloudflareEnv(foldContinuations(command, shell), shell);
   const calls = {
     find: (word) => callFor(rules, word),

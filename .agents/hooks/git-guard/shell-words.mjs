@@ -156,9 +156,9 @@ export function tokens(segment, shell = "bash") {
   return words;
 }
 
-// A redirection: the file descriptor or `&` before it is the shell's too, and the next word is its file.
-const REDIRECT = /(?:>>|>\||>&|<<<|<<-?|<&|<>|[<>])/y;
-const FILE_DESCRIPTOR = /^(?:\d+|&|\*|\{\w+\})$/;
+// A redirection: the file descriptor before it is the shell's too, and the next word is its file.
+const REDIRECT = /(?:&>>|&>|>>|>\||>&|<<<|<<-?|<&|<>|[<>])/y;
+const FILE_DESCRIPTOR = /^(?:\d+|\*|\{\w+\})$/;
 
 // Where a `$( … )`, a `( … )` or, in bash, a backtick pair opening at `i` ends, or -1.
 function nestedEnd(segment, i, powershell) {

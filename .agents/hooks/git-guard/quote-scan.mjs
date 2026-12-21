@@ -4,7 +4,7 @@
 // end of a string or the text of a substitution asks it. Nothing here knows git.
 
 const HERE_STRING = /^@(['"])[ \t]*\r?\n/;
-const HEREDOC_OPEN = /^<<(-?)[ \t]*(['"]?)(\\?)([\w.-]+)\2/;
+const HEREDOC_OPEN = /^<<(-?)[ \t]*(?:(['"])([^\n]+?)\2|(\\?)([^\s;&|<>()'"`\\]+))/;
 const SEPARATOR_BEFORE = /[;&|\n(){]$/;
 const KEYWORD_BEFORE = /(?:^|[\s;&|(){])(?:then|do|else|elif|if|while|until|time|!)$/;
 // Nesting deeper than this is not read: a fixed cap keeps hostile input from overflowing the stack.
@@ -120,7 +120,7 @@ function skipHereString(s) {
 export function heredocAt(text, at) {
   if (text[at] !== "<" || text[at - 1] === "<") return null;
   const found = text.slice(at).match(HEREDOC_OPEN);
-  return found && { delimiter: found[4], indented: found[1] === "-", literal: Boolean(found[2] || found[3]), length: found[0].length };
+  return found && { delimiter: found[3] ?? found[5], indented: found[1] === "-", literal: Boolean(found[2] || found[4]), length: found[0].length };
 }
 
 function openHeredoc(s) {

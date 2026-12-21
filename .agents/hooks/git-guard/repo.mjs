@@ -10,11 +10,24 @@ const modes = await import("../mode.mjs").catch(() => null);
 // mode is unreadable, which keeps trunk guarded.
 const MODE_BUDGET_MS = 8000;
 
+// A repo does not change while one command line is read, and one line may ask the same thing many times.
+const answers = new Map();
+export const forgetAnswers = () => answers.clear();
+
+function ask(dir, args) {
+  try {
+    return { text: execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() };
+  } catch (error) {
+    return { error };
+  }
+}
+
 export function git(dir, args) {
-  return execFileSync("git", ["-C", dir, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  }).trim();
+  const question = JSON.stringify([dir, args]);
+  if (!answers.has(question)) answers.set(question, ask(dir, args));
+  const { text, error } = answers.get(question);
+  if (error) throw error;
+  return text;
 }
 
 export function isRef(dir, name) {

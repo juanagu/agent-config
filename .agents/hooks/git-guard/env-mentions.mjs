@@ -4,7 +4,7 @@
 // git or gh message argument (`-m`, `--body`…) outside a substitution, or in a heredoc that is one (fed to
 // git or gh, or to the `cat` of a message's `$( … )`). Any other heredoc counts: a loop or builtin in the
 // current shell can read it (`while read l; do export "$l"; done <<EOF`).
-import { programName, runWords } from "./programs.mjs";
+import { programName, readRun } from "./programs.mjs";
 import { foldContinuations, splitSegments } from "./segments.mjs";
 import { tokens } from "./shell-words.mjs";
 import { HEREDOC, substitutionTexts } from "./substitutions.mjs";
@@ -22,7 +22,7 @@ const HEREDOC_FED = /(?<before>[^\n]*?)(?<!<)<<-?[ \t]*(['"]?)\\?(\w+)\2[^\n]*\n
 // The program a heredoc is fed to: the command last on the text before its `<<`.
 function feedingProgram(before, shell) {
   const words = tokens(splitSegments(before, shell).at(-1) ?? "", shell);
-  return programName(runWords(words, shell)[0]);
+  return programName(readRun(words, shell).words[0]);
 }
 
 // Whether a heredoc body names the variable, unless the heredoc is a message: fed to git or gh, or, inside
@@ -53,7 +53,7 @@ function splitMessages(words, shell) {
 
 function mentionsInSegment(segment, shell) {
   const words = tokens(segment, shell);
-  if (!MESSAGE_PROGRAMS.has(programName(runWords(words, shell)[0]))) return MENTION.test(segment);
+  if (!MESSAGE_PROGRAMS.has(programName(readRun(words, shell).words[0]))) return MENTION.test(segment);
   const { plain, nested } = splitMessages(words, shell);
   return plain.some((word) => MENTION.test(word)) || nested.some((text) => changesCloudflareEnv(text, shell, true));
 }

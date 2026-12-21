@@ -22,7 +22,7 @@ export function parseGh(words) {
   const isCheckout = (args[0] === "pr" && args[1] === "checkout") || args[0] === "co";
   if (!isCheckout) return null;
   const pr = args[args[0] === "co" ? 1 : 2] ?? "current";
-  return { sub: "checkout", rest: [`pr/${pr}`], folders: [], configs: [] };
+  return { sub: "checkout", rest: [`pr/${pr}`], folders: [], gitDir: null, configs: [] };
 }
 
 const SEPARATE_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--attr-source", "--config-env"]);
@@ -30,7 +30,7 @@ const SEPARATE_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--names
 // The folder whose repository `--git-dir` names: a `.git` is its checkout's, a bare one is itself.
 const checkoutOf = (gitDir) => (/(?:^|[\\/])\.git[\\/]?$/.test(gitDir) ? path.dirname(gitDir) : gitDir);
 
-// `folders` are the ones git moves through before it runs, in order: each `-C`, then `--git-dir`'s.
+// `folders` are the ones git moves through before it runs, in order; `gitDir` is the checkout `--git-dir` names.
 export function parseGit(words) {
   if (programName(words[0]) !== "git") return null;
   const folders = [];
@@ -46,7 +46,7 @@ export function parseGit(words) {
     else if (flag === "--git-dir") gitDir = checkoutOf(value);
     i += separate ? 2 : 1;
   }
-  return { sub: words[i], rest: words.slice(i + 1), folders: gitDir ? [...folders, gitDir] : folders, configs };
+  return { sub: words[i], rest: words.slice(i + 1), folders, gitDir, configs };
 }
 
 export function skipsHooks(sub, rest, configs) {

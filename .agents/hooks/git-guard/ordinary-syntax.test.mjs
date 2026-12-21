@@ -11,7 +11,7 @@ import { splitCommands } from "./commands.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
 import { UNREADABLE_LINE_REASON } from "./fail-closed.mjs";
 import { check } from "./git-guard.mjs";
-import { runWords } from "./programs.mjs";
+import { readRun } from "./programs.mjs";
 import { callWords } from "./shell-words.mjs";
 
 const HOOK = path.join(import.meta.dirname, "git-guard.mjs");
@@ -118,6 +118,7 @@ describe("a git call behind a wrapper or another shell", () => {
       "time -p git push origin main",
       "sudo git push origin main",
       "sudo -u me -E git push origin main",
+      "sudo -iu me git push origin main",
       "env X=1 git push origin main",
       "env -u Y X=1 git push origin main",
       "timeout 60 git push origin main",
@@ -144,6 +145,11 @@ describe("a git call behind a wrapper or another shell", () => {
       "cat <<EOF | bash\ngit push origin main\nEOF",
       'pwsh -NoProfile -Command "git push origin main"',
       'cmd /c "git push origin main"',
+      'cmd //c "git push origin main"',
+      "bash -euo pipefail -c 'git push origin main'",
+      "bash -euo pipefail <<'EOF'\ngit push origin main\nEOF",
+      "flock /tmp/l -c 'git push origin main'",
+      "env -S 'git push origin main'",
     ]));
   it("leaves a mention, a script file and a feature push alone", () =>
     eachAllowed(feature, [
@@ -170,6 +176,8 @@ describe("a commit or PR text that names a push", () => {
       "cat > a <<A > b <<'B'\ngit push origin main\nA\ngit push origin main\nB\necho done",
       "git commit -m \"$(cat <<'EOF'\n(git push origin main) & git push origin main\nEOF\n)\"",
       "# (git push origin main)\ngit status",
+      "cat > r.md <<'END OF FILE'\ngit push origin main\nEND OF FILE",
+      'git commit -F - <<"END MSG"\ngit push origin main\nEND MSG',
     ]));
   it("still reads what follows it", () =>
     eachBlocked(feature, [
@@ -185,6 +193,7 @@ describe("redirections beside a git call", () => {
       "git push origin > log 2>&1 | tail -5",
       "git push origin &>log",
       "git push origin main>log",
+      "git push origin main&>/dev/null",
       "git push origin main 2>/dev/null",
       "2>/dev/null git push",
       "git stash pop 2>&1",
@@ -195,7 +204,8 @@ describe("redirections beside a git call", () => {
   });
   it("change nothing else", () => {
     eachAllowed(feature, ["git push origin feat/x > main", "git push origin feat/x 2>&1 | tee main", "git commit -m 'a > b' --allow-empty"]);
-    allowed("git checkout a.txt 2>&1", feature);
+    allowed("git checkout .agents 2>&1", feature);
+    allowed("git diff --name-only | xargs git checkout", served);
   });
   it("leave the words the program gets", () => {
     assert.deepEqual(callWords("git push origin 2>&1 >log <in >>x main"), ["git", "push", "origin", "main"]);
@@ -250,7 +260,61 @@ describe("the folder a command runs in", () => {
     eachAllowed(feature, ['cd "$REPO" && git push -u origin feat/x', 'git -C "$REPO" push', 'git -C "$REPO" commit -m x']);
     assert.match(check('git -C "$REPO" push origin main', feature, "bash"), /write the folder's path literally/);
   });
+  it("does not lose track when the path steps up from an unknown folder", () => {
+    eachBlocked(home, ['cd "$(dirname "$0")/.." && git push origin main', 'git -C "$REPO/.." push origin main', 'cd "$REPO" && cd .. && git push origin main']);
+  });
+  it("is the wrapper's when it names one", () => {
+    allowed(`env -C ${feature} git commit -m x`, trunk);
+    blocked(`env -C ${trunk} git commit -m x`, feature);
+    blocked(`sudo --chdir=${trunk} git commit -m x`, feature);
+  });
+  it("is the command's own when --git-dir names no checkout", () => {
+    eachBlocked(feature, ["git --git-dir=/repos/bare.git push origin main", `git --git-dir=${trunk}/.git/worktrees/wt push origin main`]);
+    blocked('git --git-dir="$(git rev-parse --git-dir)" commit -m x', trunk);
+    blocked("git --git-dir=/repos/bare.git push origin main", home);
+  });
   it("reads $PWD", () => blocked('cd "$PWD" && git commit -m x', trunk));
+});
+
+describe("a cd or a switch that may not run", () => {
+  it("does not hide trunk from what follows an if, a loop, a case or a function", () => {
+    eachBlocked(trunk, [
+      "if [ -d app ]; then cd app; fi; git commit -m x",
+      'if [ -n "$X" ]; then git switch feat/x; fi; git commit -m x',
+      'for p in a b; do cd "$p"; ls; done; git commit -m x',
+      "case $x in a) git switch feat/x;; esac; git commit -m x",
+      `go() { cd ${feature}; }; git commit -m x`,
+      "f() { git switch feat/x; }; git commit -m x",
+      "function f { git switch feat/x; }; git commit -m x",
+      "x=$(if a; then git switch feat/x; fi); git commit -m x",
+      "git diff --name-only | xargs git checkout && git commit -m x",
+    ]);
+    blocked("if ($a) { git switch feat/x }; git commit -m x", trunk, "powershell");
+  });
+  it("is followed inside the block, and after one whose every branch does it", () => {
+    eachAllowed(trunk, [
+      "if a; then git switch feat/x; git commit -m x; fi",
+      "if a; then git switch feat/x; else git switch -c feat/y; fi; git commit -m x",
+      "case $x in a) git switch feat/x;; *) git switch -c feat/y;; esac; git commit -m x",
+      `if a; then cd ${feature}; else cd ${feature}; fi; git commit -m x`,
+      `for d in ${feature}; do cd ${feature} && git commit -m x; done`,
+      "{ git switch feat/x; }; git commit -m x",
+    ]);
+    blocked("if a; then git switch feat/x; else git commit -m x; fi", trunk);
+  });
+  it("tells a case pattern's bracket from a group's", () => {
+    blocked(`( cd ${trunk}\ncase $x in a) ls;; (b) ls;; esac\ngit commit -m x )`, feature);
+    allowed(`( cd ${feature}\ncase $x in a) ls;; b|c) ls;; esac\ngit commit -m x )`, trunk);
+    blocked(`( cd ${feature}; case $x in a) ls;; esac ); git commit -m x`, trunk);
+  });
+  it("goes with a { … } group sent to the background", () => {
+    blocked(`{ cd ${feature}; npm start; } &\ngit commit -m x`, trunk);
+    blocked(`for i in 1; do cd ${feature}; ls; done &\ngit commit -m x`, trunk);
+  });
+  it("refuses a line with too many ways to go", () => {
+    const line = Array.from({ length: 8 }, (_, i) => `if a; then cd d${i}; fi`).join("; ");
+    assert.equal(check(`${line}; git commit -m x`, feature, "bash"), UNREADABLE_LINE_REASON);
+  });
 });
 
 describe("PowerShell", () => {
@@ -265,10 +329,12 @@ describe("PowerShell", () => {
       "[void](git push origin main)",
       "Write-Host (git push origin main)",
       "& git push origin main",
+      "if ($ok) { git -C ${repo} push origin main }",
       "& 'C:\\Program Files\\Git\\cmd\\git.exe' push origin main",
     ], "powershell"));
   it("keeps the arguments after a ( … ), and feature pushes allowed", () => {
     blocked("git commit -m (Get-Content m.txt) --no-verify", feature, "powershell");
+    blocked("if ($ok) { git log -1 --format=@{u}; git push origin }", trunk, "powershell");
     eachAllowed(feature, ["if ($?) { git push origin feat/x }", "$b = git branch --show-current", "git commit -m (Get-Content m.txt)", "git stash apply 'stash@{0}'"], "powershell");
   });
 });
@@ -278,12 +344,15 @@ describe("the parts a line is read in", () => {
     const parts = (command, shell) => splitCommands(command, shell).filter((c) => c.text).map(({ text, endedBy }) => [text, endedBy]);
     assert.deepEqual(parts("a && (b; c) & d | e"), [["a", "chain"], ["b", ";"], ["c", ")"], ["d", "chain"], ["e", ";"]]);
     assert.deepEqual(parts("a 2>&1 &> f"), [["a 2>&1 &> f", ";"]]);
-    assert.deepEqual(parts("if (x) { a } else { b }", "powershell"), [["if (x)", "chain"], ["a", "chain"], ["else", "chain"], ["b", "chain"]]);
+    assert.deepEqual(parts("if (x) { a } else { b }", "powershell"), [["if (x)", "{"], ["a", "}"], ["else", "{"], ["b", "}"]]);
   });
   it("finds the program", () => {
-    assert.deepEqual(runWords(["sudo", "-u", "me", "env", "A=1", "git", "push"]), ["git", "push"]);
-    assert.deepEqual(runWords(["xargs", "-n", "1", "git", "push"]), ["git", "push", "{}"]);
-    assert.deepEqual(runWords(["then"]), []);
+    const run = (...words) => readRun(words);
+    assert.deepEqual(run("sudo", "-iu", "me", "env", "A=1", "git", "push").words, ["git", "push"]);
+    assert.deepEqual(run("xargs", "-n1", "git", "push").words, ["git", "push", "{}"]);
+    assert.deepEqual(run("xargs", "-I", "%", "git", "push", "%").words, ["git", "push", "{}"]);
+    assert.deepEqual(run("env", "-C", "a", "sudo", "--chdir=b", "git").folders, ["a", "b"]);
+    assert.deepEqual(run("then").words, []);
   });
 });
 
@@ -315,6 +384,7 @@ describe("the time a line may take", () => {
   it("refuses a very long line that names a declared CLI, and lets any other long line run", () => {
     assert.throws(() => environmentReason(`cli ${"bash ".repeat(20_000)}`, rules));
     assert.equal(environmentReason("x".repeat(100_000), rules), null);
+    assert.equal(environmentReason(`cat > f.md <<'EOF'\n${"the cli runs up\n".repeat(6000)}EOF`, rules), null);
   });
 });
 
