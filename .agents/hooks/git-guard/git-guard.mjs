@@ -9,7 +9,7 @@
 //   - in a repo whose mode is poc (../mode.mjs, AGENTS.md → Modes; only the mode file committed on
 //     trunk counts) the two rules above allow commits and plain pushes on trunk; deleting it (`:main`
 //     included) and rewriting it (a force, `+`, --mirror, --prune) stay blocked, and so does the rest
-//   - a line continuation is joined where the command is split (shell-parse.mjs), as the shell does
+//   - a line continuation is joined where the command is split (segments.mjs), as the shell does
 //   - no --no-verify, commit -n, or a -c override that disables hooks or signing
 //   - no branch switch in a checkout listed in ~/.config/agent-config/git-guard.json (it serves a dev
 //     server), `gh pr checkout` and `git stash branch` included, and no stash push (a bare `git stash`
@@ -25,8 +25,9 @@
 //     `npm|pnpm|yarn|bun run` of a script listed there as production-only (databases.mjs)
 //   - no Cloudflare MCP tool call whose input mentions such a database (database-mcp.mjs; Claude Code and
 //     Cursor, the tools whose hooks see MCP calls)
-// The rules live beside this file, one module each (push-rule, stash-rule, served-checkout); this one reads the
-// line and applies them. The decision (`check`) is tool-agnostic; adapters.mjs holds each tool's payload and deny shape.
+// A call is found wherever ordinary shell syntax puts it (commands.mjs, programs.mjs): after a keyword, in a group,
+// behind sudo or env, in `bash -c`. The rules live beside this file, one module each (push-rule, stash-rule,
+// served-checkout); this one reads the line and applies them. The decision (`check`) is tool-agnostic; adapters.mjs holds each tool's payload and deny shape.
 // An unparseable payload or an unknown tool lets the command run; an error while reading a command line that
 // names git, gh or a declared CLI refuses it (fail-closed.mjs).
 import { readFileSync, realpathSync } from "node:fs";
@@ -34,16 +35,21 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ADAPTERS } from "./adapters.mjs";
 import { ConfigError, readConfig } from "./config.mjs";
-import { mcpDatabaseReason } from "./database-mcp.mjs";
+import { isDatabaseTool, mcpDatabaseReason } from "./database-mcp.mjs";
+import { splitCommands } from "./commands.mjs";
 import { databaseReason, loadDatabaseRules } from "./databases.mjs";
 import { environmentReason, loadEnvironmentRules } from "./environments.mjs";
-import { configErrorReason, unreadableLineReason } from "./fail-closed.mjs";
+import { configErrorMessage, configErrorReason, unreadableLineReason } from "./fail-closed.mjs";
 import { parseGh, parseGit, skipsHooks, UNREADABLE_REASON, unreadableCall } from "./git-calls.mjs";
 import { pathKey } from "./path-key.mjs";
-import { pushReason } from "./push-rule.mjs";
-import { git, headBranch, isPoc, startModeBudget, trunkOf, upstreamOf } from "./repo.mjs";
+import { FROM_INPUT, readRun, shellScripts } from "./programs.mjs";
+import { pushFromUnknownFolder, pushReason } from "./push-rule.mjs";
+import { forgetAnswers, git, headBranch, isPoc, startModeBudget, trunkOf, upstreamOf } from "./repo.mjs";
+import { distinct, followBlocks, newWorld } from "./scopes.mjs";
 import { isServed, stashInServedReason, switchReason, switchTarget } from "./served-checkout.mjs";
-import { foldContinuations, moveDirectory, newDirectoryState, splitSegments, tokens, toNativePath } from "./shell-parse.mjs";
+import { foldContinuations } from "./segments.mjs";
+import { isUnknownFolder, moveDirectory, newDirectoryState, stepInto } from "./shell-parse.mjs";
+import { callWords } from "./shell-words.mjs";
 import { asSwitch, STASH_REWRITES_TREE, stashAction, stashArgs, stashReason } from "./stash-rule.mjs";
 import { heredocSubstitutions, segmentSubstitutions } from "./substitutions.mjs";
 
@@ -91,10 +97,10 @@ function checkGit(parsedGit, dir, state) {
     const reason = stashReasons(parsedGit.rest, dir, state);
     if (reason) return reason;
   }
-  const { sub, rest, configs } = asSwitch(parsedGit);
+  const { sub, rest, configs, gitDir } = asSwitch(parsedGit);
   if (skipsHooks(sub, rest, configs)) return "--no-verify (or a config override of hooks/signing) is not allowed. Fix what the hook reports instead.";
   const where = locate(dir, state);
-  if (!where) return null;
+  if (!where) return sub === "push" && (isUnknownFolder(dir) || gitDir) ? pushFromUnknownFolder(rest) : null;
   const { toplevel, key, branch } = where;
   const trunk = trunkOf(dir, branch);
   const onTrunk = branch === trunk;
@@ -108,7 +114,7 @@ function checkGit(parsedGit, dir, state) {
     const target = switchTarget(dir, sub, rest);
     if (!target) return null;
     if (served) return switchReason(toplevel, trunk);
-    if (target !== "-") state.branches.set(key, target);
+    if (target !== "-" && target !== FROM_INPUT) state.branches.set(key, target);
   }
   return null;
 }
@@ -121,6 +127,7 @@ const CHECK_BUDGET_MS = 8000;
 // both ways, and refused if either reading refuses.
 export function check(command, cwd, shell, budgetMs = CHECK_BUDGET_MS) {
   const deadline = Date.now() + budgetMs;
+  forgetAnswers();
   for (const reading of shell ? [shell] : unknownShellReadings()) {
     const reason = checkOrRefuse(command, cwd, reading, deadline);
     if (reason) return reason;
@@ -150,54 +157,100 @@ function checkAs(command, cwd, shell, deadline) {
   if (environment) return environment;
   const database = databaseReason(command, loadDatabaseRules(config), shell);
   if (database) return database;
-  if (!/\b(git|gh)\b/.test(foldContinuations(command, shell))) return null;
-  return checkSegments(command, newDirectoryState(cwd), shell, { config, served: null, branches: new Map(), seen: new Set(), deadline });
-}
-
-// Nested substitutions are found by more than one route, so without this the work doubles at each level. The
-// same text in the same folder and on the same branches gives the same answer. One that switched a branch is
-// read again next time, since the switch it records is part of its effect.
-function checkSegments(command, dirs, shell, state) {
-  const branches = JSON.stringify([...state.branches]);
-  const key = JSON.stringify([dirs.current, branches, command]);
-  if (state.seen.has(key)) return null;
-  const reason = readSegments(command, dirs, shell, state);
-  if (JSON.stringify([...state.branches]) === branches) state.seen.add(key);
-  return reason;
+  if (!/\b(git|gh)\b/i.test(foldContinuations(command, shell))) return null;
+  return readLine(command, newWorld(newDirectoryState(cwd)), shell, { config, served: null, seen: new Map(), deadline }).reason;
 }
 
 function spendTime(state) {
   if (Date.now() > state.deadline) throw new Error("the line takes too long to read");
 }
 
-// The git rules over one command line. What a double-quoted string or here-string runs (`$( … )`, backticks)
-// is read as a command of its own, in a copy of the directory state, since a subshell's `cd` does not stay.
-function readSegments(command, dirs, shell, state) {
-  for (const inner of heredocSubstitutions(command, shell)) {
-    const reason = checkSegments(inner, newDirectoryState(dirs.current), shell, state);
-    if (reason) return reason;
-  }
-  for (const segment of splitSegments(command, shell)) {
-    spendTime(state);
-    for (const inner of segmentSubstitutions(segment, shell)) {
-      const reason = checkSegments(inner, newDirectoryState(dirs.current), shell, state);
+// The git rules over one command line that starts in `world`: the `reason` to refuse it, or the worlds it may end in
+// (`ends`), one for each way it could go. Nested substitutions are found by more than one route, so without `seen` the
+// work doubles at each level; the same text in the same folder and on the same branches ends the same way.
+function readLine(command, { dirs, branches }, shell, state) {
+  const key = JSON.stringify([dirs.current, [...branches], shell, command]);
+  if (!state.seen.has(key)) state.seen.set(key, readCommands(command, newWorld(newDirectoryState(dirs.current), branches), shell, state));
+  return state.seen.get(key);
+}
+
+function readCommands(command, world, shell, state) {
+  const scope = followBlocks(world, shell);
+  // Runs `step` in each state the line could be in; it returns the reason to refuse, or the worlds that come after.
+  const inEachWorld = (step) => {
+    const after = [];
+    for (const from of scope.worlds) {
+      const { reason, worlds } = step(from);
       if (reason) return reason;
+      after.push(...worlds);
     }
-    const toks = tokens(segment, shell);
-    if (moveDirectory(dirs, toks)) continue;
-    const parsed = parseGit(toks) ?? parseGh(toks);
-    if (!parsed) continue;
-    if (unreadableCall(parsed)) return UNREADABLE_REASON;
-    const repoDir = parsed.dirOverride ? path.resolve(dirs.current, toNativePath(parsed.dirOverride)) : dirs.current;
-    const reason = checkGit(parsed, repoDir, state);
-    if (reason) return reason;
+    scope.worlds = distinct(after);
+    return null;
+  };
+  // What a substitution, a `( … )` argument, `bash -c` or `eval` runs is a command line of its own: its `cd` ends with it.
+  // An `eval` runs in this shell (`stays`), so the folder it ends in is kept too.
+  const readApart = ({ text, shell: reader, stays }) =>
+    inEachWorld((from) => {
+      const { reason, ends } = readLine(text, from, reader, state);
+      const dirsAfter = (end) => (stays ? { ...from.dirs, current: end.dirs.current } : from.dirs);
+      return { reason, worlds: ends?.map((end) => ({ ...from, dirs: dirsAfter(end), branches: end.branches })) };
+    });
+
+  for (const text of heredocSubstitutions(command, shell)) {
+    const reason = readApart({ text, shell });
+    if (reason) return { reason };
   }
-  return null;
+  for (const { text, nested, stdin, endedBy, isPattern } of splitCommands(command, shell, () => spendTime(state))) {
+    spendTime(state);
+    const words = callWords(text, shell);
+    if (!isPattern) scope.begin(words);
+    const run = readRun(words, shell);
+    const inner = [...segmentSubstitutions(text, shell), ...nested].map((script) => ({ text: script, shell }));
+    for (const script of [...inner, ...shellScripts(run, stdin, shell)]) {
+      const reason = readApart(script);
+      if (reason) return { reason };
+    }
+    const reason = inEachWorld((from) => checkCall(run, from, state));
+    if (reason) return { reason };
+    scope.end(endedBy, text);
+  }
+  return { ends: scope.worlds };
+}
+
+// One command, from its program on: a directory change is followed, a git or gh call is checked where it runs.
+function checkCall({ words, folders, apart }, world, state) {
+  const unchanged = { worlds: [world] };
+  if (!words.length) return unchanged;
+  const moved = apart ? null : moveDirectory(world.dirs, words);
+  if (moved) return { worlds: [{ ...world, dirs: moved }] };
+  const parsed = parseGit(words) ?? parseGh(words);
+  if (!parsed) return unchanged;
+  if (unreadableCall(parsed)) return { reason: UNREADABLE_REASON };
+  const branches = new Map(world.branches);
+  const reason = checkGit(parsed, folderOf(parsed, folders, world), { ...state, branches });
+  return { reason, worlds: [{ ...world, branches }] };
+}
+
+// Where a git call acts: the folder it runs in, or the checkout `--git-dir` names when that can be read (a bare
+// repository or a worktree's own git folder has none).
+function folderOf(parsed, wrapperFolders, world) {
+  const folder = [...wrapperFolders, ...parsed.folders].reduce(stepInto, world.dirs.current);
+  const checkout = parsed.gitDir ? stepInto(folder, parsed.gitDir) : folder;
+  return checkout !== folder && locate(checkout, world) ? checkout : folder;
 }
 
 function toolFlag(argv) {
   const i = argv.indexOf("--tool");
   return i === -1 ? "claude" : argv[i + 1];
+}
+
+// With a config that cannot be read, which databases are protected is unknown: a database tool is refused.
+function mcpReason({ name, input, hints }) {
+  try {
+    return mcpDatabaseReason(name, input, readConfig(), hints);
+  } catch (error) {
+    return error instanceof ConfigError && isDatabaseTool(name, hints) ? configErrorMessage(name, error) : null;
+  }
 }
 
 // Reads the payload in the tool's shape, decides, and answers in the tool's dialect. Anything unexpected
@@ -210,7 +263,7 @@ function main() {
     startModeBudget();
     const call = adapter.read(JSON.parse(readFileSync(0, "utf8")));
     if (!call) return 0;
-    reason = call.mcp ? mcpDatabaseReason(call.mcp.name, call.mcp.input, readConfig(), call.mcp.hints) : check(call.command, call.cwd ?? process.cwd(), call.shell);
+    reason = call.mcp ? mcpReason(call.mcp) : check(call.command, call.cwd ?? process.cwd(), call.shell);
   } catch {
     return 0;
   }

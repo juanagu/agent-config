@@ -4,7 +4,7 @@
 // end of a string or the text of a substitution asks it. Nothing here knows git.
 
 const HERE_STRING = /^@(['"])[ \t]*\r?\n/;
-const HEREDOC_OPEN = /^<<(-?)[ \t]*(['"]?)(\\?)([\w.-]+)\2/;
+const HEREDOC_OPEN = /^<<(-?)[ \t]*(?:(['"])([^\n]+?)\2|(\\?)([\w.-]+))/;
 const SEPARATOR_BEFORE = /[;&|\n(){]$/;
 const KEYWORD_BEFORE = /(?:^|[\s;&|(){])(?:then|do|else|elif|if|while|until|time|!)$/;
 // Nesting deeper than this is not read: a fixed cap keeps hostile input from overflowing the stack.
@@ -31,7 +31,7 @@ export function hereStringEnd(command, from) {
 const HERE_STRING_PREDECESSOR = /[\s=(,;|]/;
 export const startsToken = (command, i) => i === 0 || HERE_STRING_PREDECESSOR.test(command[i - 1]);
 
-function closingBacktick(text, open) {
+export function closingBacktick(text, open) {
   for (let k = open + 1; k < text.length; k++) {
     if (text[k] === "\\") k++;
     else if (text[k] === "`") return k;
@@ -49,14 +49,14 @@ function closingSingle(text, open, escapes, powershell) {
 }
 
 // Where a heredoc body that starts after the newline at `newline` ends: just after its delimiter line (a
-// delimiter glued to the `)` that closes the substitution counts), or the text's end.
-function bodyEnd(text, newline, { delimiter, indented }) {
+// delimiter glued to the `)` that closes the substitution counts, unless `glued` is false), or the text's end.
+export function bodyEnd(text, newline, { delimiter, indented }, glued = true) {
   for (let start = newline + 1; start <= text.length; ) {
     const stop = text.indexOf("\n", start);
     const line = text.slice(start, stop < 0 ? text.length : stop).replace(/\r$/, "");
     const content = indented ? line.replace(/^\t+/, "") : line;
     const rest = content.slice(delimiter.length);
-    if (content.startsWith(delimiter) && (rest === "" || rest.startsWith(")"))) return start + line.length - rest.length;
+    if (content.startsWith(delimiter) && (rest === "" || (glued && rest.startsWith(")")))) return start + line.length - rest.length;
     if (stop < 0) break;
     start = stop + 1;
   }
@@ -116,12 +116,18 @@ function skipHereString(s) {
   return true;
 }
 
+// The heredoc opening at `at` (`<<EOF`, `<<-'EOF'`, `<<\EOF`), or null; `<<<` is a here-string.
+export function heredocAt(text, at) {
+  if (text[at] !== "<" || text[at - 1] === "<") return null;
+  const found = text.slice(at).match(HEREDOC_OPEN);
+  return found && { delimiter: found[3] ?? found[5], indented: found[1] === "-", literal: Boolean(found[2] || found[4]), length: found[0].length };
+}
+
 function openHeredoc(s) {
-  if (s.powershell || s.text[s.j] !== "<" || s.text[s.j - 1] === "<") return false;
-  const found = s.text.slice(s.j).match(HEREDOC_OPEN);
-  if (!found) return false;
-  s.heredocs.push({ delimiter: found[4], indented: found[1] === "-", literal: Boolean(found[2] || found[3]) });
-  s.j += found[0].length;
+  const heredoc = s.powershell ? null : heredocAt(s.text, s.j);
+  if (!heredoc) return false;
+  s.heredocs.push(heredoc);
+  s.j += heredoc.length;
   return true;
 }
 
@@ -194,7 +200,7 @@ const STEPS = [skipEscape, skipSingle, skipDouble, skipNested, skipBacktick, ski
 // never closes (the caller then reads the rest of the text as the command: fail closed). The ranges of the
 // substitutions in the heredoc bodies it holds are added to `found`; the ones nested in it are not, since
 // reading its text again finds them. With `heredocOnly`, only those heredoc bodies are.
-function scanSubstitution(text, from, powershell, found = [], heredocOnly = false) {
+export function scanSubstitution(text, from, powershell, found = [], heredocOnly = false) {
   if (nesting >= MAX_DEPTH) throw new NestingTooDeep();
   nesting++;
   try {

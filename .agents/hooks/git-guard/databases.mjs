@@ -5,8 +5,8 @@
 // for a script the entry lists as production-only. `--local`, `--preview`, other databases and commands
 // that name no database stay allowed. Cloudflare MCP tools are read by database-mcp.mjs.
 import { CONFIG_HINT } from "./config.mjs";
-import { EXPANDED, UNKNOWN, argsFrom, lower, readArgs, scanCommandLine, unquote, viaRunner, wordCandidates } from "./call-scan.mjs";
-import { foldContinuations } from "./shell-parse.mjs";
+import { EXPANDED, UNKNOWN, argsFrom, assertReadable, lower, readArgs, scanCommandLine, unquote, viaRunner, wordCandidates } from "./call-scan.mjs";
+import { foldContinuations } from "./segments.mjs";
 import { changesCloudflareEnv } from "./env-mentions.mjs";
 
 const PROVIDER = "cloudflare-d1";
@@ -221,6 +221,7 @@ function mentionsCall(command, rules) {
 // The reason to refuse a whole command line, or null.
 export function databaseReason(command, rules, shell = "bash", processEnv = process.env) {
   if (!rules.length || !mentionsCall(foldContinuations(command, shell), rules)) return null;
+  assertReadable(command, shell);
   const lineMentionsEnv = changesCloudflareEnv(foldContinuations(command, shell), shell);
   const calls = {
     find: (word) => callFor(rules, word),

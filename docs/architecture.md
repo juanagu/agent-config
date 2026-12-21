@@ -99,7 +99,7 @@ Why tiers and not model names: a model name goes stale in months and means nothi
 | `copilot` | `toolArgs.command`, or `tool_input.command` | `toolName` ∈ bash, powershell (or `tool_name` Bash) | exit 0, `{"permissionDecision":"deny","permissionDecisionReason":…}` |
 | `antigravity` | `toolCall.args.CommandLine` | `toolCall.name` = run_command | exit 0, `{"decision":"deny","reason":…}` |
 
-The working directory comes from `cwd` (Claude, Cursor, Copilot) or `toolCall.args.Cwd`, then `workspacePaths[0]` (Antigravity). The decision itself, `check(command, cwd)`, is tool-agnostic and lives with `shell-parse.mjs`; the adapters are the only place a tool's payload shape appears. Every path fails open: an unreadable payload or an error inside the hook lets the command run.
+The working directory comes from `cwd` (Claude, Cursor, Copilot) or `toolCall.args.Cwd`, then `workspacePaths[0]` (Antigravity). The decision itself, `check(command, cwd)`, is tool-agnostic; the adapters are the only place a tool's payload shape appears. An unreadable payload lets the command run; an error while reading a command line refuses it when it names `git`, `gh`, `wrangler` or a declared CLI (`docs/git-guard.md`).
 
 Protected checkouts (the ones serving a dev server) and protected environments (`environments.mjs`: a declared CLI may not act on them) are listed in `~/.config/agent-config/git-guard.json`; `GIT_GUARD_CONFIG` overrides the path, and the legacy `~/.claude/git-guard.json` is read when the new file is absent.
 
