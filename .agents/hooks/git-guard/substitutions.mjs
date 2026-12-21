@@ -28,15 +28,12 @@ export function quotedSubstitutions(segment, shell = "bash") {
 }
 
 // Everything a segment runs from inside itself: the quoted substitutions and the bare `$( … )` and
-// backticks outside any quote (`echo $(git push)`, `x=$(…)`). A bare body is blanked before the quoted pass:
-// its strings are found when it is read as a command, and finding them here too would double the work at every
-// level of nesting, past the hook's timeout, which lets the command run.
+// backticks outside any quote (`echo $(git push)`, `x=$(…)`). A string inside a bare body is listed here and
+// again when that body is read, so whoever reads these must not read one text twice (git-guard.mjs, `seen`).
 export function segmentSubstitutions(segment, shell = "bash") {
-  const ranges = scanBare(segment, shell === "powershell");
-  return [...quotedSubstitutions(blank(segment, ranges), shell), ...ranges.map((range) => rangeText(segment, range))];
+  const bare = scanBare(segment, shell === "powershell").map((range) => rangeText(segment, range));
+  return [...quotedSubstitutions(segment, shell), ...bare];
 }
-
-const blank = (text, ranges) => ranges.reduce((out, [start, end]) => out.slice(0, start) + " ".repeat(end - start) + out.slice(end), text);
 
 // What the heredoc bodies of a whole command line run: splitSegments drops those bodies, so no segment
 // holds them. Only an unquoted delimiter's body is expanded; PowerShell has no heredoc.

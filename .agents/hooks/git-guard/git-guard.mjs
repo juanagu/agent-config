@@ -146,12 +146,25 @@ function checkAs(command, cwd, shell) {
   const database = databaseReason(command, loadDatabaseRules(config), shell);
   if (database) return database;
   if (!/\b(git|gh)\b/.test(foldContinuations(command, shell))) return null;
-  return checkSegments(command, newDirectoryState(cwd), shell, { config, served: null, branches: new Map() });
+  return checkSegments(command, newDirectoryState(cwd), shell, { config, served: null, branches: new Map(), seen: new Set() });
+}
+
+// Nested substitutions are found by more than one route, so without this the work doubles at each level and
+// outlasts the hook's timeout, which lets the command run. The same text in the same folder and on the same
+// branches gives the same answer; a line that still needs more readings than the cap is refused as unreadable.
+const MAX_READINGS = 2000;
+function alreadyRead(command, dirs, state) {
+  const key = JSON.stringify([dirs.current, [...state.branches], command]);
+  if (state.seen.has(key)) return true;
+  if (state.seen.size >= MAX_READINGS) throw new Error("too many commands in one line");
+  state.seen.add(key);
+  return false;
 }
 
 // The git rules over one command line. What a double-quoted string or here-string runs (`$( … )`, backticks)
 // is read as a command of its own, in a copy of the directory state, since a subshell's `cd` does not stay.
 function checkSegments(command, dirs, shell, state) {
+  if (alreadyRead(command, dirs, state)) return null;
   for (const inner of heredocSubstitutions(command, shell)) {
     const reason = checkSegments(inner, newDirectoryState(dirs.current), shell, state);
     if (reason) return reason;

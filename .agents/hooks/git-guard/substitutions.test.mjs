@@ -323,7 +323,19 @@ describe("round four: nesting cost", () => {
       assert.ok(Date.now() - started < 5000, `${shell}: 50 levels must be read in seconds`);
     }
   });
-  it("still reads a string inside a bare substitution, and one beside it", () => {
+  it("refuses a line with more commands than it will read, and reads a long run of blanks quickly", () => {
+    const many = Array.from({ length: 2500 }, (_, i) => `$(echo ${i})`).join(" ");
+    blocked(`echo ${many}; git status`);
+    const started = Date.now();
+    blocked(`echo ${" ".repeat(50_000)}; git push --force origin main`);
+    assert.ok(Date.now() - started < 5000, "50,000 blanks must be read in seconds");
+  });
+  it("reads the same text again once an earlier command switched branch", () => {
+    allowed("echo $(git commit -m x)");
+    blocked("echo $(git commit -m x); git switch main; echo $(git commit -m x)");
+  });
+  it("still reads a string inside a bare substitution, one beside it, and one after `$$`", () => {
+    blocked(`echo $$'\\' ' $(' "$(git push --force origin main)" ''`);
     blocked('echo $(echo "$(git push --force origin main)")');
     blocked('echo $(date) "$(git push --force origin main)"');
     blocked('echo `echo "$(git push --force origin main)"`');
