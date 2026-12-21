@@ -114,7 +114,7 @@ function checkGit(parsedGit, dir, state) {
 }
 
 // A hook that outlasts its timeout (15 s, the shortest registered) lets the command run, so a line still being
-// read after this long, both readings included, is refused.
+// read by the git rules after this long, both readings included, is refused.
 const CHECK_BUDGET_MS = 8000;
 
 // A tool that does not say which shell runs (Cursor, Antigravity; on Windows usually PowerShell) is read
