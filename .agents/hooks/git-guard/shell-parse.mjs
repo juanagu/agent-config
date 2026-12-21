@@ -1,5 +1,6 @@
 // What the git rules need of a shell besides its words: native paths, the folder a command line is in as it
 // moves, and reading flags. Nothing here knows git.
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -37,8 +38,10 @@ export const isUnknownFolder = (dir) => dir === UNKNOWN_FOLDER;
 
 export function stepInto(dir, target) {
   const native = toNativePath(target);
-  if (/[$`]/.test(native)) return UNKNOWN_FOLDER;
-  return isUnknownFolder(dir) && !path.isAbsolute(native) ? dir : path.resolve(dir, native);
+  if (isUnknownFolder(dir) && !path.isAbsolute(native)) return dir;
+  // A route folder may really be called `$id`. Asked of the path as written, since resolving it drops `$REPO/..`.
+  const written = path.isAbsolute(native) ? native : `${dir}/${native}`;
+  return /[$`]/.test(native) && !existsSync(written) ? UNKNOWN_FOLDER : path.resolve(dir, native);
 }
 
 // Follows cd, pushd/popd and their PowerShell forms (`Set-Location -Path x`, `Push-Location -LiteralPath x`,

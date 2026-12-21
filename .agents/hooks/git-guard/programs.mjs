@@ -81,14 +81,19 @@ function skipPowershellAssignment(words) {
   return rest === (first ?? "") ? words : [rest, ...more].filter(Boolean);
 }
 
-// A command from the program it really runs on: its `words`, the `folders` its wrappers move to first (`env -C x`), and the
+// These run the command in the shell itself, so a `cd` behind one lasts; behind any other wrapper it does not.
+const IN_SHELL = new Set(["command", "builtin", "time"]);
+
+// A command from the program it really runs on: its `words`, whether another process runs it (`apart`), the `folders` its wrappers move to first (`env -C x`), and the
 // `script` one of them holds as a string (`flock f -c "…"`).
 export function readRun(allWords, shell = "bash") {
   let words = shell === "powershell" ? skipPowershellAssignment(allWords) : allWords;
   const folders = [];
+  let apart = false;
   while (words.length) {
     const name = programName(words[0]);
     const wrapping = WRAPPERS.get(name);
+    apart ||= name === "coproc" || Boolean(wrapping && !IN_SHELL.has(name));
     if (KEYWORDS.has(words[0]) || ASSIGNMENT.test(words[0])) words = words.slice(1);
     else if (words[0] === "function") words = words.slice(2);
     else if (wrapping) {
@@ -96,11 +101,11 @@ export function readRun(allWords, shell = "bash") {
       const rest = words.slice(next);
       folders.push(...options.filter(({ flag }) => wrapping.folder.includes(flag)).map(({ value }) => value));
       const script = options.find(({ flag }) => wrapping.script.includes(flag));
-      if (script) return { words: [], folders, script: [script.value, ...rest].join(" ") };
+      if (script) return { words: [], folders, apart, script: [script.value, ...rest].join(" ") };
       words = name === "xargs" ? placeInput(rest, options) : rest;
     } else break;
   }
-  return { words, folders, script: null };
+  return { words, folders, apart, script: null };
 }
 
 const POSIX_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish"]);

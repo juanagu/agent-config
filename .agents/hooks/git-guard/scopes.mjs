@@ -2,11 +2,11 @@
 // an `if`, a loop, a `case` branch or a function body may never run, so what follows is judged in each state the line
 // could be in (a "world"), and refused if one of them refuses. Nothing here knows git.
 
-// `start` is the folder the current list began in, which a list sent to the background goes back to, and `saved` the
-// folders of the groups still open.
-export const newWorld = (dirs, branches = new Map()) => ({ dirs, branches, start: dirs, saved: [] });
+// `start` is the folder the current list began in, which a list sent to the background goes back to, `element` the one
+// the current command or block began in, which a part of a pipe goes back to, and `saved` these for the blocks still open.
+export const newWorld = (dirs, branches = new Map()) => ({ dirs, branches, start: dirs, element: dirs, saved: [] });
 
-const keyOf = ({ dirs, branches, start, saved }) => JSON.stringify([dirs, [...branches], start, saved]);
+const keyOf = ({ dirs, branches, start, element, saved }) => JSON.stringify([dirs, [...branches], start, element, saved]);
 
 // Independent blocks multiply the worlds; past this many the line is refused as unreadable.
 const MAX_WORLDS = 64;
@@ -21,11 +21,11 @@ const CLOSES = new Map([["fi", "if"], ["done", "loop"], ["esac", "case"], ["}", 
 const PASSES = new Set(["!", "time", "-p", "coproc"]);
 const ENDS_KEYWORDS = new Set(["for", "select", "case"]);
 
-const enter = (world) => ({ ...world, start: world.dirs, saved: [...world.saved, { dirs: world.dirs, start: world.start }] });
+const enter = (world) => ({ ...world, start: world.dirs, element: world.dirs, saved: [...world.saved, { dirs: world.dirs, start: world.start, element: world.element }] });
 // A block of the same shell keeps its folder; a subshell's goes with it.
 const leave = (world, subshell) => {
   const outer = world.saved.at(-1);
-  return { ...world, dirs: subshell ? outer.dirs : world.dirs, start: outer.start, saved: world.saved.slice(0, -1) };
+  return { ...world, dirs: subshell ? outer.dirs : world.dirs, start: outer.start, element: outer.element, saved: world.saved.slice(0, -1) };
 };
 
 // Follows the blocks of one command line. `begin(words)` is called with each command's words before it is judged in
@@ -82,6 +82,8 @@ export function followBlocks(world, shell) {
     }
   };
 
+  const moveTo = (folderOf) => (scope.worlds = distinct(scope.worlds.map((world) => ({ ...world, dirs: folderOf(world) }))));
+
   const follow = (endedBy, text) => {
     const block = blocks.at(-1);
     if (endedBy === "()") definesFunction = true;
@@ -92,14 +94,16 @@ export function followBlocks(world, shell) {
     else if (endedBy === "pattern" && block?.kind === "case") {
       nextBranch(block);
       if (/(?:^|\s)\*$/.test(text)) block.optional = false;
-    } else if (endedBy === "&" && shell !== "powershell") scope.worlds = distinct(scope.worlds.map((world) => ({ ...world, dirs: world.start })));
-    else if (endedBy === ";") scope.worlds = scope.worlds.map((world) => ({ ...world, start: world.dirs }));
+    } else if (endedBy === "pipe" && shell !== "powershell") moveTo(({ element }) => element);
+    else if (endedBy === "&" && shell !== "powershell") moveTo(({ start }) => start);
+    if (endedBy === ";") scope.worlds = scope.worlds.map((world) => ({ ...world, start: world.dirs }));
+    if (["pipe", "chain", "&", ";"].includes(endedBy)) scope.worlds = scope.worlds.map((world) => ({ ...world, element: world.dirs }));
   };
   scope.end = (endedBy, text) => {
     // A line break after `&&` or a pipe ends nothing.
     if (endedBy === ";" && text === "" && chained) return;
     follow(endedBy, text);
-    chained = endedBy === "chain";
+    chained = endedBy === "chain" || endedBy === "pipe";
   };
   return scope;
 }

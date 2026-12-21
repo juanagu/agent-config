@@ -218,10 +218,10 @@ function readCommands(command, world, shell, state) {
 }
 
 // One command, from its program on: a directory change is followed, a git or gh call is checked where it runs.
-function checkCall({ words, folders }, world, state) {
+function checkCall({ words, folders, apart }, world, state) {
   const unchanged = { worlds: [world] };
   if (!words.length) return unchanged;
-  const moved = moveDirectory(world.dirs, words);
+  const moved = apart ? null : moveDirectory(world.dirs, words);
   if (moved) return { worlds: [{ ...world, dirs: moved }] };
   const parsed = parseGit(words) ?? parseGh(words);
   if (!parsed) return unchanged;

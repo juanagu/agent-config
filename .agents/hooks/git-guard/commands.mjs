@@ -27,14 +27,14 @@ const inPattern = (s) => Boolean(s.open.at(-1)?.pattern);
 
 // `endedBy` is what followed the command: `(` and `)` for a group, `()` for a function's name, "pattern" for the `)` of
 // a `case` pattern, `{` and `}` for a PowerShell block, `&` for a background list, `;` for any end of a list (a line
-// break too), and "chain" for `&&`, `||` or a pipe, after which the same list goes on. `isPattern` marks the words of a
+// break too), "pipe" for a pipe, and "chain" for `&&` or `||`, after which the same list goes on. `isPattern` marks the words of a
 // `case` pattern, which run nothing.
 function endCommand(s, next, endedBy) {
   noteCase(s);
   const isPattern = !s.noted && (endedBy === "pattern" || inPattern(s));
   s.noted = false;
   s.segments.push({ text: s.current.trim(), nested: s.nested, stdin: [...s.piped], endedBy, isPattern });
-  if (endedBy !== "chain") s.piped = [];
+  if (endedBy !== "pipe") s.piped = [];
   s.current = "";
   s.nested = [];
   s.i = next;
@@ -62,6 +62,8 @@ function closeParen(s) {
 
 const EMPTY_PARENS = /\(\s*\)/y;
 // `a=()` is an empty array.
+// `args=(git push)` only keeps the words.
+const ARRAY = /(?:^|\s)\w+(?:\[[^\]]*\])?\+?=$/;
 const FUNCTION_NAME = /(?:^|\s)[^\s=]+\s*$/;
 
 // `f() { … }` defines a function, whose body is read as commands. `((` is arithmetic, or two groups: read apart, so
@@ -79,7 +81,7 @@ function scanParen(s) {
     return endCommand(s, s.i + 1, "(");
   }
   const end = scanSubstitution(s.command, s.i + 1, s.powershell);
-  s.nested.push(s.command.slice(s.i + 1, end));
+  if (s.powershell || !ARRAY.test(s.current)) s.nested.push(s.command.slice(s.i + 1, end));
   take(s, s.command.slice(s.i, end + 1));
   return true;
 }
@@ -101,8 +103,13 @@ function scanHeredocOpener(s) {
   return true;
 }
 
-// The bodies of the heredocs a line opened start after it. Each is the input of a command from its opener to the
-// line's end: `bash <<EOF`, `cat <<EOF | bash`. A line that ends in the pipe goes on after the bodies.
+// The command at `from` and the ones its output is piped through.
+function pipeline(commands, from) {
+  const last = commands.findIndex(({ endedBy }, i) => i >= from && endedBy !== "pipe");
+  return commands.slice(from, last < 0 ? undefined : last + 1);
+}
+
+// The bodies of the heredocs a line opened start after it. Each could be read by any command of its opener's pipeline: `bash <<EOF`, `cat <<EOF | bash`. A line that ends in the pipe goes on after the bodies.
 function scanHeredocBodies(s) {
   if (s.ch !== "\n" || !s.heredocs.length) return false;
   const heredocs = s.heredocs.splice(0);
@@ -112,9 +119,9 @@ function scanHeredocBodies(s) {
     at = bodyEnd(s.command, at, heredoc, false);
     return s.command.slice(start, at);
   });
-  const pipes = s.current.trim() === "" && s.segments.at(-1)?.endedBy === "chain";
+  const pipes = s.current.trim() === "" && s.segments.at(-1)?.endedBy === "pipe";
   if (!pipes) endCommand(s, at, ";");
-  heredocs.forEach(({ from }, k) => s.segments.slice(from).forEach((command) => command.stdin.push(bodies[k])));
+  heredocs.forEach(({ from }, k) => pipeline(s.segments, from).forEach((command) => command.stdin.push(bodies[k])));
   if (pipes) {
     s.piped = bodies;
     s.i = at + 1;
@@ -122,7 +129,7 @@ function scanHeredocBodies(s) {
   return true;
 }
 
-const CHAINS = ["&&", "||", "|&"];
+const CHAINS = ["&&", "||"];
 
 function scanEnd(s) {
   if (!s.powershell && (s.command.startsWith(";;", s.i) || s.command.startsWith(";&", s.i))) {
@@ -132,9 +139,10 @@ function scanEnd(s) {
     return true;
   }
   if (CHAINS.some((mark) => s.command.startsWith(mark, s.i))) return endCommand(s, s.i + 2, "chain");
+  if (s.command.startsWith("|&", s.i)) return endCommand(s, s.i + 2, "pipe");
   const previous = s.command[s.i - 1];
   // `>|` is a redirection, and so are `2>&1`, `<&3` and `&>`.
-  if (s.ch === "|") return previous !== ">" && endCommand(s, s.i + 1, "chain");
+  if (s.ch === "|") return previous !== ">" && endCommand(s, s.i + 1, "pipe");
   if (s.ch === "&") return previous !== ">" && previous !== "<" && s.command[s.i + 1] !== ">" && endCommand(s, s.i + 1, "&");
   return (s.ch === "\n" || s.ch === ";") && endCommand(s, s.i + 1, ";");
 }

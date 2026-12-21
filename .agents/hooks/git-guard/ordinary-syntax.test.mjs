@@ -92,6 +92,7 @@ describe("a git call after shell keywords and brackets", () => {
       "echo $((1 << 2))\ngit push origin main",
       "(( 1 << 2 ))\ngit push origin main",
       "x=$(cd .; git push origin main)",
+      "a=($(git push origin main))",
       "diff <(git push origin main) a",
       "a=(1 2); git push origin main",
     ]));
@@ -108,6 +109,8 @@ describe("a git call after shell keywords and brackets", () => {
       "case x in x) git push origin feat/x;; esac",
       "[[ $(git branch --show-current) == main ]] && echo trunk",
       "arr=(a b) && git status",
+      "args=(git push origin main); echo",
+      "declare -a args+=(git push origin main)",
     ]));
 });
 
@@ -179,6 +182,8 @@ describe("a commit or PR text that names a push", () => {
       "cat > a <<A > b <<'B'\ngit push origin main\nA\ngit push origin main\nB\necho done",
       "git commit -m \"$(cat <<'EOF'\n(git push origin main) & git push origin main\nEOF\n)\"",
       "# (git push origin main)\ngit status",
+      "cat <<'EOF' > a.md; bash -s < other\ngit push origin main\nEOF",
+      "git commit -F - <<'EOF' && curl x | bash\ngit push origin main\nEOF",
       "cat > f <<'EOF'\nfoo\nEOF)\n(git push origin main)\nEOF",
       "((n<<=1))\ngit commit -m 'stop $(git push origin main) here'",
       "cat > r.md <<'END OF FILE'\ngit push origin main\nEND OF FILE",
@@ -267,6 +272,21 @@ describe("the folder a command runs in", () => {
   });
   it("does not lose track when the path steps up from an unknown folder", () => {
     eachBlocked(home, ['cd "$(dirname "$0")/.." && git push origin main', 'git -C "$REPO/.." push origin main', 'cd "$REPO" && cd .. && git push origin main']);
+  });
+  it("stays put after a cd another process ran", () => {
+    eachBlocked(trunk, [
+      "sudo cd /tmp; git commit -m x",
+      "env cd /tmp; git commit -m x",
+      "coproc cd /tmp; git commit -m x",
+      `{ cd ${feature}; ls; } | cat; git commit -m x`,
+      `cd ${feature} | cat; git commit -m x`,
+      `for i in 1; do cd ${feature}; done | cat; git commit -m x`,
+    ]);
+    eachAllowed(trunk, [`command cd ${feature} && git commit -m x`, `cd ${feature} && ls | cat; git commit -m x`, `{ cd ${feature} && ls | cat; }; git commit -m x`]);
+  });
+  it("may really hold a $ in its name", () => {
+    mkdirSync(path.join(trunk, "src", "$id"), { recursive: true });
+    eachBlocked(trunk, ["cd 'src/$id' && git commit -m x", "git -C 'src/$id' commit -m x"]);
   });
   it("is the one an eval moved to", () => {
     blocked(`eval "cd ${trunk}"; git commit -m x`, feature);
@@ -371,7 +391,7 @@ describe("PowerShell", () => {
 describe("the parts a line is read in", () => {
   it("splits commands and says what ended each", () => {
     const parts = (command, shell) => splitCommands(command, shell).filter((c) => c.text).map(({ text, endedBy }) => [text, endedBy]);
-    assert.deepEqual(parts("a && (b; c) & d | e"), [["a", "chain"], ["b", ";"], ["c", ")"], ["d", "chain"], ["e", ";"]]);
+    assert.deepEqual(parts("a && (b; c) & d | e"), [["a", "chain"], ["b", ";"], ["c", ")"], ["d", "pipe"], ["e", ";"]]);
     assert.deepEqual(parts("a 2>&1 &> f"), [["a 2>&1 &> f", ";"]]);
     assert.deepEqual(parts("if (x) { a } else { b }", "powershell"), [["if (x)", "{"], ["a", "}"], ["else", "{"], ["b", "}"]]);
   });
