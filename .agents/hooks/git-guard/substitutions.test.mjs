@@ -323,12 +323,18 @@ describe("round four: nesting cost", () => {
       assert.ok(Date.now() - started < 5000, `${shell}: 50 levels must be read in seconds`);
     }
   });
-  it("refuses a line with more commands than it will read, and reads a long run of blanks quickly", () => {
-    const many = Array.from({ length: 2500 }, (_, i) => `$(echo ${i})`).join(" ");
-    blocked(`echo ${many}; git status`);
+  it("refuses a line it is still reading when its time is up, and only one that names a guarded command", () => {
+    assert.equal(check("git status; git log", repo, "bash", -1), UNREADABLE_LINE_REASON);
+    assert.equal(check("echo a; echo b", repo, "bash", -1), null);
+  });
+  it("reads a long run of blanks quickly", () => {
     const started = Date.now();
     blocked(`echo ${" ".repeat(50_000)}; git push --force origin main`);
     assert.ok(Date.now() - started < 5000, "50,000 blanks must be read in seconds");
+  });
+  it("reads a repeated branch switch each time", () => {
+    blocked("x=$(git switch main); git switch feat/x; x=$(git switch main); git switch feat/x; x=$(git switch main); git commit -m x");
+    allowed("x=$(git switch main); git switch feat/x; x=$(git switch main); git switch feat/x; git commit -m x");
   });
   it("reads the same text again once an earlier command switched branch", () => {
     allowed("echo $(git commit -m x)");

@@ -7,7 +7,7 @@ import { loadEnvironmentRules } from "./environments.mjs";
 
 const ALWAYS_GUARDED = /\b(?:git|gh|wrangler)\b/i;
 
-export const UNREADABLE_LINE_REASON = "This command line nests too deeply, or is built in a way this guard cannot read, so it cannot tell what runs. Split it into simpler commands.";
+export const UNREADABLE_LINE_REASON = "This command line nests too deeply, holds too many commands, or is built in a way this guard cannot read, so it cannot tell what runs. Split it into simpler commands.";
 
 function declaredWords(config) {
   const environments = loadEnvironmentRules(config).flatMap((rule) => [...rule.names]);
