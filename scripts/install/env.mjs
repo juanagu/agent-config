@@ -32,7 +32,7 @@ function isRunnable(file) {
 
 // The hook-exported git variables are dropped from a fresh copy of the current environment on
 // every call, so a caller that skipped scrubGitLocalEnv (a test in a hook's process) still acts
-// on the clone it names, and a variable set later (AGENT_CONFIG_REF) still reaches the child.
+// on the clone it names, and a variable set later (AGENT_CONFIG_REF, for an older installer) still reaches the child.
 const cleanEnv = () => withoutGitLocalEnv();
 
 // Runs a command sharing the terminal; the exit code comes back, 1 with a message when

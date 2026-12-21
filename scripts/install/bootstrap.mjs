@@ -78,17 +78,17 @@ export function homeFromArgs(args) {
 }
 
 // The ref a clone returns to, for the bootstrapper and `install.mjs --update` alike: the one named
-// this run (AGENT_CONFIG_REF, which the bootstrapper sets from --repo url#ref), then the clone's
-// saved pin, then the one its package.json pins. The saved pin only returns a detached clone to
-// its tag: a clone the user moved onto another branch has outgrown it, so it is dropped, once,
-// and neither refuses nor warns. `ignoreSaved` is a run that named the repo without a ref.
+// this run (`namedRef`, the bootstrapper's --repo url#ref), then the clone's saved pin, then the
+// one its package.json pins. The saved pin only returns a detached clone to its tag: a clone the
+// user moved onto another branch has outgrown it, so it is dropped, once, and neither refuses nor
+// warns. `ignoreSaved` is a run that named the repo without a ref.
 export function resolvePinnedRef(repoDir, home, options) {
   return resolvePin(repoDir, home, options).ref;
 }
 
-// The same, with where the ref came from: "env", "saved" or "package" (ref null when none).
-export function resolvePin(repoDir, home, { ignoreSaved = false } = {}) {
-  if (process.env.AGENT_CONFIG_REF) return { ref: process.env.AGENT_CONFIG_REF, source: "env" };
+// The same, with where the ref came from: "named", "saved" or "package" (ref null when none).
+export function resolvePin(repoDir, home, { namedRef = null, ignoreSaved = false } = {}) {
+  if (namedRef) return { ref: namedRef, source: "named" };
   const saved = ignoreSaved ? null : savedPinnedRef(answersFile(home), repoDir);
   if (saved && usableSavedPin(repoDir, home, saved)) return { ref: saved, source: "saved" };
   return { ref: pinnedRefOf(repoDir), source: "package" };

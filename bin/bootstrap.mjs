@@ -15,14 +15,14 @@ import { gitOriginUrl, gitPull, refuseOtherBranch, run, runNode } from "../scrip
 import { scrubGitLocalEnv } from "../scripts/install/git-env.mjs";
 import { readJson } from "../scripts/install/json.mjs";
 import { expandHome } from "../scripts/install/paths.mjs";
-import { answersFile, clearSavedPinnedRef } from "../scripts/install/prompts.mjs";
+import { answersFile, clearSavedPinnedRef, savePinnedRef } from "../scripts/install/prompts.mjs";
 
 const DEFAULT_DIR = join(homedir(), "Projects", "agent-config");
 const INSTALLER = join("scripts", "install.mjs");
 const packageJson = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
 
 scrubGitLocalEnv();
-// Internal channel to the installer, set below from --repo url#ref only: a value inherited from the shell is not a setting.
+// Set below from --repo url#ref only, for the installer of an older tag: a value inherited from the shell is not a setting.
 delete process.env.AGENT_CONFIG_REF;
 
 try {
@@ -30,9 +30,8 @@ try {
   const target = repoArg ? parseRepoArg(repoArg) : cloneTargetFromPackage(readJson(packageJson));
   const dir = resolve(expandHome(dirArg ?? (await chooseDir())));
 
-  // Set before any git call, and read by the installer: its branch warning and --update then
-  // expect the ref named here, and it saves it for this clone. Only a ref typed in --repo counts;
-  // package.json's is read again whenever it is needed.
+  // Only a ref typed in --repo is saved for the clone; package.json's is read again whenever it
+  // is needed. The variable is for an installer up to v1.4.0, which reads its ref from there.
   const home = homeFromArgs(passthrough) ?? homedir();
   const namedRef = repoArg ? target.ref : null;
   if (namedRef) process.env.AGENT_CONFIG_REF = namedRef;
@@ -44,9 +43,12 @@ try {
     // A fresh clone never inherits what an earlier clone at this path was pinned to.
     clearSavedPinnedRef(answersFile(home), dir);
   }
+  // Saved once the clone is at the ref: the installer's branch warning and --update expect it.
+  if (namedRef) savePin(home, dir, namedRef);
 
   if (!existsSync(join(dir, INSTALLER))) fail(`${dir} has no ${INSTALLER}. Is it a clone of this repo?`);
-  process.exit(runNode(join(dir, INSTALLER), passthrough));
+  // The clone is already up to date, so the installer has nothing to pull.
+  process.exit(runNode(join(dir, INSTALLER), passthrough.filter((arg) => arg !== "--update")));
 } catch (error) {
   fail(error.message);
 }
@@ -56,12 +58,22 @@ try {
 function update(dir, { url }, home, { namedRef, repoNamed }) {
   const origin = gitOriginUrl(dir);
   if (origin && !sameRepo(origin, url)) fail(`${dir} is a clone of ${origin}, not ${url}. Pass --dir <path> for a second clone.`);
-  const pin = resolvePin(dir, home, { ignoreSaved: repoNamed && !namedRef });
+  const pin = resolvePin(dir, home, { namedRef, ignoreSaved: repoNamed && !namedRef });
   refuseOtherBranchPin(dir, namedRef, pin);
   console.log(`Updating ${dir}${origin ? ` from ${origin}` : ""}`);
   gitPull(dir, pin.ref);
   // --repo without a ref asks for the default branch: the saved pin goes once the update worked.
   if (repoNamed && !namedRef) clearSavedPinnedRef(answersFile(home), dir);
+}
+
+// A home that can't be written (a read-only CI container) costs the next --update its ref, never
+// this install: --project writes nothing there.
+function savePin(home, dir, ref) {
+  try {
+    savePinnedRef(answersFile(home), dir, ref);
+  } catch (error) {
+    console.warn(`Warning: could not save ${ref} as the pin of ${dir} (${error.message}); pass --repo with the ref again to update.`);
+  }
 }
 
 // A ref typed in --repo, else the one package.json pins, is never

@@ -27,6 +27,14 @@ export function savedPinnedRef(file, cloneDir) {
   return typeof ref === "string" && ref ? ref : null;
 }
 
+// The bootstrapper run with --repo url#ref, once the clone is at that ref.
+export function savePinnedRef(file, cloneDir, ref) {
+  const saved = existsSync(file) ? readJson(file) : {};
+  saved[PINNED_REFS_KEY] = { ...saved[PINNED_REFS_KEY], [cloneKey(cloneDir)]: ref };
+  mkdirSync(dirname(file), { recursive: true });
+  writeJson(file, saved);
+}
+
 // The bootstrapper run with --repo and no ref: that clone's saved pin no longer applies.
 export function clearSavedPinnedRef(file, cloneDir) {
   if (!existsSync(file)) return;
@@ -71,7 +79,7 @@ export async function askChoice(question, choices, fallback) {
 // not kept; without a terminal the default is used and not kept either. The same file holds
 // `copies`, the hash of every file the installer wrote as a copy, `imports`, the import
 // line it wrote into each CLAUDE.md, and `links`, the target each link it made or found in place had then (see link.mjs).
-export function createPrompter({ file, repoDir, yes, noOptional, ask }) {
+export function createPrompter({ file, yes, noOptional, ask }) {
   const saved = existsSync(file) ? readJson(file) : {};
   const interactive = Boolean(stdin.isTTY && stdout.isTTY);
   const copies = saved.copies ?? {};
@@ -103,10 +111,6 @@ export function createPrompter({ file, repoDir, yes, noOptional, ask }) {
     delete saved[key];
   }
 
-  const rememberPinnedRef = (ref) => {
-    saved[PINNED_REFS_KEY] = { ...saved[PINNED_REFS_KEY], [cloneKey(repoDir)]: ref };
-  };
-
   const earlier = (key) => (typeof saved[key] === "boolean" ? saved[key] : null);
 
   function save() {
@@ -119,5 +123,5 @@ export function createPrompter({ file, repoDir, yes, noOptional, ask }) {
     writeJson(file, saved);
   }
 
-  return { confirm, decide, forget, earlier, rememberPinnedRef, save, copies, imports, links, origins };
+  return { confirm, decide, forget, earlier, save, copies, imports, links, origins };
 }

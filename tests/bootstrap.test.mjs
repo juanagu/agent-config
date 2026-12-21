@@ -357,3 +357,47 @@ test("an AGENT_CONFIG_REF inherited from the shell is ignored: nothing is refuse
   assert.equal(bootstrapInto(join(tmp, "fresh"), {}).status, 0, "the next run is not refused either");
   assert.equal(savedPinnedRef(answersFile(home), realpathSync(join(tmp, "fresh"))), null);
 });
+
+test("a direct install.mjs --update ignores an inherited AGENT_CONFIG_REF: a clone on its tag stays there, pinned to it", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("tag", "v1");
+  git("commit", "-q", "--allow-empty", "-m", "next");
+  git("tag", "v2");
+
+  const tmp = freshDir(t, "agent-config-env-update-");
+  const home = join(tmp, "home");
+  const clone = join(tmp, "clone");
+  const flags = ["--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"];
+  const env = { ...cleanGitEnv(), AGENT_CONFIG_DIR: "" };
+  delete env.AGENT_CONFIG_REF;
+  const first = spawnSync(process.execPath, [bootstrap, "--repo", `${upstream}#v1`, "--dir", clone, "--", ...flags], { encoding: "utf8", env });
+  assert.equal(first.status, 0, first.stderr);
+
+  const update = spawnSync(process.execPath, [join(clone, "scripts", "install.mjs"), "--update", ...flags], { encoding: "utf8", env: { ...env, AGENT_CONFIG_REF: "v2" } });
+  assert.equal(update.status, 0, update.stderr);
+  assert.equal(execFileSync("git", ["-C", clone, "describe", "--tags"], { encoding: "utf8", env: cleanGitEnv() }).trim(), "v1");
+  assert.equal(savedPinnedRef(answersFile(home), clone), "v1");
+});
+
+test("a pin that cannot be saved warns and the project install still runs, --update included", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("tag", "v1");
+
+  const tmp = freshDir(t, "agent-config-pin-unsaved-");
+  const [home, project] = [join(tmp, "home"), join(tmp, "project")];
+  mkdirSync(home);
+  mkdirSync(project);
+  writeFileSync(join(home, ".config"), "a file where the folder should be");
+  const result = spawnSync(process.execPath, [bootstrap, "--repo", `${upstream}#v1`, "--dir", join(tmp, "clone"), "--", "--project", project, "--tool", "claude", "--home", home, "--mode", "startup", "--update"], { encoding: "utf8", env: { ...cleanGitEnv(), AGENT_CONFIG_DIR: "" } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /could not save v1 as the pin/);
+  assert.ok(existsSync(join(project, "AGENTS.md")));
+});
