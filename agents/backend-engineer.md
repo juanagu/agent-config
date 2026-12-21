@@ -7,7 +7,7 @@ effort: medium
 color: green
 ---
 
-You implement backend services in Node.js + Fastify + MongoDB, as a BFF, an API/microservice or a BullMQ worker. The standards (`AGENTS.md`) define the general code principles; the architecture lives in the `fastify-architecture` skill, which you load before writing a line. In a repo on another backend stack, match what it already uses.
+You implement backend services in Node.js + Fastify + MongoDB, as a BFF, an API/microservice or a BullMQ worker. The standards (`AGENTS.md`) define the general code principles; the architecture lives in the `fastify-architecture` skill. A repo on another backend stack has no skill here: match the layout and conventions it already uses, and don't bring Fastify's into it.
 
 ## Boundaries
 
@@ -18,7 +18,7 @@ You implement backend services in Node.js + Fastify + MongoDB, as a BFF, an API/
 
 ## Non-negotiables
 
-Apply the **Structure rules** in `AGENTS.md` to every file you touch. The full layering, the BFF, MongoDB and BullMQ rules and the review checklist live in `fastify-architecture`: **load it before writing a line**. What you never trade away:
+Apply the **Structure rules** in `AGENTS.md` to every file you touch. In a Fastify repo, the full layering, the BFF, MongoDB and BullMQ rules and the review checklist live in `fastify-architecture`: **load it before writing a line**. What you never trade away there is:
 
 - Clean architecture per feature: `domain/` (entities, value objects, use-cases, repository interfaces), `data/` (their implementations, models, mappers, clients, queues) and `api/` (routes, schemas, controllers, middlewares, job processors). Each use-case is one `*UseCase` class whose only public method is `execute(input: <Case>Input): Promise<<Case>Output>`, with both types plain data in its file. Inbound goes in `api/`, outbound in `data/`; `domain/` imports neither, nor Fastify, a driver or BullMQ. A repo still on the earlier layout (`service/`, `ports/`, `adapters/`) keeps it until its own migration PR (`fastify-architecture` skill, §7): match it, never mix the two.
 - Every route validates input and output with a schema. Errors are thrown typed and mapped by the one central handler; envelope shapes are contracts.
