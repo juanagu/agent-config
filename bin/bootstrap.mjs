@@ -44,7 +44,7 @@ try {
     clearSavedPinnedRef(answersFile(home), dir);
   }
   // Saved once the clone is at the ref: the installer's branch warning and --update expect it.
-  if (namedRef) savePinnedRef(answersFile(home), dir, namedRef);
+  if (namedRef) savePin(home, dir, namedRef);
 
   if (!existsSync(join(dir, INSTALLER))) fail(`${dir} has no ${INSTALLER}. Is it a clone of this repo?`);
   process.exit(runNode(join(dir, INSTALLER), passthrough));
@@ -63,6 +63,16 @@ function update(dir, { url }, home, { namedRef, repoNamed }) {
   gitPull(dir, pin.ref);
   // --repo without a ref asks for the default branch: the saved pin goes once the update worked.
   if (repoNamed && !namedRef) clearSavedPinnedRef(answersFile(home), dir);
+}
+
+// A home that can't be written (a read-only CI container) costs the next --update its ref, never
+// this install: --project writes nothing there.
+function savePin(home, dir, ref) {
+  try {
+    savePinnedRef(answersFile(home), dir, ref);
+  } catch (error) {
+    console.warn(`Warning: could not save ${ref} as the pin of ${dir} (${error.message}); pass --repo with the ref again to update.`);
+  }
 }
 
 // A ref typed in --repo, else the one package.json pins, is never

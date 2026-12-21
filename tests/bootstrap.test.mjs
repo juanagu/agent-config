@@ -382,3 +382,22 @@ test("a direct install.mjs --update ignores an inherited AGENT_CONFIG_REF: a clo
   assert.equal(execFileSync("git", ["-C", clone, "describe", "--tags"], { encoding: "utf8", env: cleanGitEnv() }).trim(), "v1");
   assert.equal(savedPinnedRef(answersFile(home), clone), "v1");
 });
+
+test("a pin that cannot be saved warns and the project install still runs", (t) => {
+  const upstream = makeFixtureClone(t);
+  const git = (...args) => execFileSync("git", ["-C", upstream, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  git("tag", "v1");
+
+  const tmp = freshDir(t, "agent-config-pin-unsaved-");
+  const [home, project] = [join(tmp, "home"), join(tmp, "project")];
+  mkdirSync(home);
+  mkdirSync(project);
+  writeFileSync(join(home, ".config"), "a file where the folder should be");
+  const result = spawnSync(process.execPath, [bootstrap, "--repo", `${upstream}#v1`, "--dir", join(tmp, "clone"), "--", "--project", project, "--tool", "claude", "--home", home, "--mode", "startup"], { encoding: "utf8", env: { ...cleanGitEnv(), AGENT_CONFIG_DIR: "" } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /could not save v1 as the pin/);
+  assert.ok(existsSync(join(project, "AGENTS.md")));
+});
