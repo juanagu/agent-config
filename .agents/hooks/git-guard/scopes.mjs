@@ -18,7 +18,7 @@ export function distinct(worlds) {
 
 const OPENS = new Map([["if", "if"], ["while", "loop"], ["until", "loop"], ["for", "loop"], ["select", "loop"], ["case", "case"]]);
 const CLOSES = new Map([["fi", "if"], ["done", "loop"], ["esac", "case"], ["}", "brace"]]);
-const PASSES = new Set(["then", "do", "!", "time", "-p", "coproc"]);
+const PASSES = new Set(["!", "time", "-p", "coproc"]);
 const ENDS_KEYWORDS = new Set(["for", "select", "case"]);
 
 const enter = (world) => ({ ...world, start: world.dirs, saved: [...world.saved, { dirs: world.dirs, start: world.start }] });
@@ -34,10 +34,16 @@ export function followBlocks(world, shell) {
   const blocks = [];
   const scope = { worlds: [world] };
   let definesFunction = false;
+  // Whether the command before this one ended in `&&`, `||` or a pipe.
+  let chained = false;
 
-  const open = (kind, optional) => {
+  // `skipped` is where the line is when the whole block does not run: after `&&` or `||`, or as a function's body.
+  // `before` is where each of its branches starts, and where it ends when none has to run (`optional`).
+  const open = (kind, optional = false) => {
     scope.worlds = scope.worlds.map(enter);
-    blocks.push({ kind, optional, before: scope.worlds, ended: [], started: kind !== "case" });
+    const skipped = chained || definesFunction ? scope.worlds : [];
+    definesFunction = false;
+    blocks.push({ kind, optional, skipped, before: scope.worlds, ended: [], started: kind !== "case" });
   };
   // Another branch of the same block starts where the block did, not where the last branch ended. The head of a
   // `case` is no branch of its own.
@@ -48,12 +54,13 @@ export function followBlocks(world, shell) {
   };
   const close = (kind) => {
     if (blocks.at(-1)?.kind !== kind) return;
-    const { optional, before, ended } = blocks.pop();
-    const possible = [...(optional ? before : []), ...ended, ...scope.worlds];
+    const { optional, skipped, before, ended } = blocks.pop();
+    const possible = [...skipped, ...(optional ? before : []), ...ended, ...scope.worlds];
     scope.worlds = distinct(possible.map((world) => leave(world, kind === "group")));
   };
 
   scope.begin = (words) => {
+    if (words.length && words[0] !== "{") definesFunction = false;
     for (let i = 0; i < words.length; i++) {
       const word = words[i];
       const block = blocks.at(-1);
@@ -61,23 +68,24 @@ export function followBlocks(world, shell) {
       if (word === "function") {
         definesFunction = true;
         i++;
-      } else if (word === "{") {
-        open("brace", definesFunction);
-        definesFunction = false;
-      } else if (OPENS.has(word)) {
+      } else if (word === "{") open("brace");
+      else if (OPENS.has(word)) {
         open(OPENS.get(word), true);
         if (ENDS_KEYWORDS.has(word)) return;
       } else if ((word === "else" || word === "elif") && block?.kind === "if") {
         nextBranch(block);
         if (word === "else") block.optional = false;
+      } else if (word === "then" || word === "do") {
+        // The condition runs whatever it answers, so the branches start from where it left the line.
+        if (block) block.before = scope.worlds;
       } else if (!PASSES.has(word)) return;
     }
   };
 
-  scope.end = (endedBy, text) => {
+  const follow = (endedBy, text) => {
     const block = blocks.at(-1);
     if (endedBy === "()") definesFunction = true;
-    else if (endedBy === "(") open("group", false);
+    else if (endedBy === "(") open("group");
     else if (endedBy === ")") close("group");
     else if (endedBy === "{") open("block", true);
     else if (endedBy === "}") close("block");
@@ -86,6 +94,12 @@ export function followBlocks(world, shell) {
       if (/(?:^|\s)\*$/.test(text)) block.optional = false;
     } else if (endedBy === "&" && shell !== "powershell") scope.worlds = distinct(scope.worlds.map((world) => ({ ...world, dirs: world.start })));
     else if (endedBy === ";") scope.worlds = scope.worlds.map((world) => ({ ...world, start: world.dirs }));
+  };
+  scope.end = (endedBy, text) => {
+    // A line break after `&&` or a pipe ends nothing.
+    if (endedBy === ";" && text === "" && chained) return;
+    follow(endedBy, text);
+    chained = endedBy === "chain";
   };
   return scope;
 }

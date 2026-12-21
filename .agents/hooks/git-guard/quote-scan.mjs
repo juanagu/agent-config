@@ -4,7 +4,7 @@
 // end of a string or the text of a substitution asks it. Nothing here knows git.
 
 const HERE_STRING = /^@(['"])[ \t]*\r?\n/;
-const HEREDOC_OPEN = /^<<(-?)[ \t]*(?:(['"])([^\n]+?)\2|(\\?)([^\s;&|<>()'"`\\]+))/;
+const HEREDOC_OPEN = /^<<(-?)[ \t]*(?:(['"])([^\n]+?)\2|(\\?)([\w.-]+))/;
 const SEPARATOR_BEFORE = /[;&|\n(){]$/;
 const KEYWORD_BEFORE = /(?:^|[\s;&|(){])(?:then|do|else|elif|if|while|until|time|!)$/;
 // Nesting deeper than this is not read: a fixed cap keeps hostile input from overflowing the stack.
@@ -49,14 +49,14 @@ function closingSingle(text, open, escapes, powershell) {
 }
 
 // Where a heredoc body that starts after the newline at `newline` ends: just after its delimiter line (a
-// delimiter glued to the `)` that closes the substitution counts), or the text's end.
-export function bodyEnd(text, newline, { delimiter, indented }) {
+// delimiter glued to the `)` that closes the substitution counts, unless `glued` is false), or the text's end.
+export function bodyEnd(text, newline, { delimiter, indented }, glued = true) {
   for (let start = newline + 1; start <= text.length; ) {
     const stop = text.indexOf("\n", start);
     const line = text.slice(start, stop < 0 ? text.length : stop).replace(/\r$/, "");
     const content = indented ? line.replace(/^\t+/, "") : line;
     const rest = content.slice(delimiter.length);
-    if (content.startsWith(delimiter) && (rest === "" || rest.startsWith(")"))) return start + line.length - rest.length;
+    if (content.startsWith(delimiter) && (rest === "" || (glued && rest.startsWith(")")))) return start + line.length - rest.length;
     if (stop < 0) break;
     start = stop + 1;
   }

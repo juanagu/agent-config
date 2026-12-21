@@ -165,8 +165,8 @@ function spendTime(state) {
   if (Date.now() > state.deadline) throw new Error("the line takes too long to read");
 }
 
-// The git rules over one command line that starts in `world`: the `reason` to refuse it, or the `branches` it may leave
-// behind, one map for each way it could go. Nested substitutions are found by more than one route, so without `seen` the
+// The git rules over one command line that starts in `world`: the `reason` to refuse it, or the worlds it may end in
+// (`ends`), one for each way it could go. Nested substitutions are found by more than one route, so without `seen` the
 // work doubles at each level; the same text in the same folder and on the same branches ends the same way.
 function readLine(command, { dirs, branches }, shell, state) {
   const key = JSON.stringify([dirs.current, [...branches], shell, command]);
@@ -188,31 +188,33 @@ function readCommands(command, world, shell, state) {
     return null;
   };
   // What a substitution, a `( … )` argument, `bash -c` or `eval` runs is a command line of its own: its `cd` ends with it.
-  const readApart = (text, reader) =>
+  // An `eval` runs in this shell (`stays`), so the folder it ends in is kept too.
+  const readApart = ({ text, shell: reader, stays }) =>
     inEachWorld((from) => {
-      const { reason, branches } = readLine(text, from, reader, state);
-      return { reason, worlds: branches?.map((map) => ({ ...from, branches: map })) };
+      const { reason, ends } = readLine(text, from, reader, state);
+      const dirsAfter = (end) => (stays ? { ...from.dirs, current: end.dirs.current } : from.dirs);
+      return { reason, worlds: ends?.map((end) => ({ ...from, dirs: dirsAfter(end), branches: end.branches })) };
     });
 
   for (const text of heredocSubstitutions(command, shell)) {
-    const reason = readApart(text, shell);
+    const reason = readApart({ text, shell });
     if (reason) return { reason };
   }
-  for (const { text, nested, stdin, endedBy } of splitCommands(command, shell, () => spendTime(state))) {
+  for (const { text, nested, stdin, endedBy, isPattern } of splitCommands(command, shell, () => spendTime(state))) {
     spendTime(state);
     const words = callWords(text, shell);
-    if (endedBy !== "pattern" || words[0] === "case") scope.begin(words);
+    if (!isPattern) scope.begin(words);
     const run = readRun(words, shell);
     const inner = [...segmentSubstitutions(text, shell), ...nested].map((script) => ({ text: script, shell }));
     for (const script of [...inner, ...shellScripts(run, stdin, shell)]) {
-      const reason = readApart(script.text, script.shell);
+      const reason = readApart(script);
       if (reason) return { reason };
     }
     const reason = inEachWorld((from) => checkCall(run, from, state));
     if (reason) return { reason };
     scope.end(endedBy, text);
   }
-  return { branches: scope.worlds.map(({ branches }) => branches) };
+  return { ends: scope.worlds };
 }
 
 // One command, from its program on: a directory change is followed, a git or gh call is checked where it runs.

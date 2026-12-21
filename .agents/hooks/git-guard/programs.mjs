@@ -3,8 +3,10 @@
 
 const KEYWORDS = new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{", "coproc", "return", "rtk"]);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
-const POWERSHELL_VARIABLE = /^(?:\[[^\]]+\])?\$[\w:{}.]+$/;
-const POWERSHELL_ASSIGNMENT = /^(?:\[[^\]]+\])?\$[\w:{}.]+\+?=/;
+// What may stand left of a PowerShell `=`: `$x`, `$r[0]`, `$a, $b`, `[string] $x`.
+const POWERSHELL_TARGET = /^(?:\[[^\]]*\]|(?:\[[^\]]*\])*\$[^\s=]+|,)$/;
+const POWERSHELL_TYPE = /^\[[^\]]*\]$/;
+const POWERSHELL_ASSIGNMENT = /^(?:\[[^\]]*\])*\$[^\s=]+?=/;
 
 // Programs that run the command in their arguments: the options that take the next word, how many words of their own
 // come before the command, and which options name the folder it runs in or hold it as one string.
@@ -20,7 +22,7 @@ const WRAPPERS = new Map([
   ["nice", wrapper("-n --adjustment")],
   ["ionice", wrapper("-c -n -p --class --classdata")],
   ["stdbuf", wrapper("-i -o -e --input --output --error")],
-  ["xargs", wrapper("-I -J -n -P -L -d -a -s -E -R -S --max-args --max-procs --max-lines --delimiter --arg-file --replace")],
+  ["xargs", wrapper("-I -J -n -P -L -d -a -s -E -R -S --max-args --max-procs --delimiter --arg-file")],
   ["caffeinate", wrapper("-t -w")],
   ["watch", wrapper("-n --interval")],
   ["exec", wrapper("-a")],
@@ -39,7 +41,8 @@ export const programName = (word) => (word ?? "").replace(/^.*[\\/]/s, "").repla
 function valueOption(word, values) {
   if (word.startsWith("--")) {
     const [flag, ...inline] = word.split("=");
-    return values.has(flag) ? { flag, attached: inline.length ? inline.join("=") : null } : null;
+    if (!inline.length && !values.has(flag)) return { flag, attached: "" };
+    return { flag, attached: inline.length ? inline.join("=") : null };
   }
   const at = [...word.slice(1)].findIndex((letter) => values.has(`-${letter}`));
   return at < 0 ? null : { flag: `-${word[at + 1]}`, attached: word.slice(at + 2) || null };
@@ -64,16 +67,18 @@ function readWrapper(words, start, { values, own }) {
 
 // xargs puts its input where its placeholder is (`-I %`), or at the end.
 function placeInput(words, options) {
-  const placeholder = options.find(({ flag }) => ["-I", "-J", "--replace"].includes(flag))?.value;
-  if (placeholder) return words.map((word) => (word === placeholder ? FROM_INPUT : word));
+  const placing = options.find(({ flag }) => ["-I", "-J", "--replace"].includes(flag));
+  if (placing) return words.map((word) => (word === (placing.value || FROM_INPUT) ? FROM_INPUT : word));
   return words.length ? [...words, FROM_INPUT] : words;
 }
 
 // `$out = git push` and `$out=git push`: PowerShell runs what is right of the `=`.
 function skipPowershellAssignment(words) {
-  if (POWERSHELL_VARIABLE.test(words[0] ?? "") && /^\+?=$/.test(words[1] ?? "")) return words.slice(2);
-  const rest = (words[0] ?? "").replace(POWERSHELL_ASSIGNMENT, "");
-  return rest === words[0] ? words : [rest, ...words.slice(1)].filter(Boolean);
+  const equals = words.findIndex((word) => /^[-+*/]?=$/.test(word));
+  if (equals > 0 && words.slice(0, equals).every((word) => POWERSHELL_TARGET.test(word))) return words.slice(equals + 1);
+  const [first, ...more] = POWERSHELL_TYPE.test(words[0] ?? "") ? words.slice(1) : words;
+  const rest = (first ?? "").replace(POWERSHELL_ASSIGNMENT, "");
+  return rest === (first ?? "") ? words : [rest, ...more].filter(Boolean);
 }
 
 // A command from the program it really runs on: its `words`, the `folders` its wrappers move to first (`env -C x`), and the
@@ -127,12 +132,13 @@ function powershellScripts(name, args) {
   return name === "powershell" && args[0] && !args[0].startsWith("-") ? [args.join(" ")] : [];
 }
 
-// The command lines a command runs through a shell or `eval`, each with the shell that reads it.
+// The command lines a command runs through a shell or `eval`, each with the shell that reads it. `eval` runs its own in
+// this shell (`stays`), so a `cd` in it lasts.
 export function shellScripts({ words, script }, stdin, shell) {
   if (script !== null) return [{ text: script, shell: "bash" }];
   const name = programName(words[0]);
   const args = words.slice(1);
-  if (EVALS.has(name)) return [{ text: args.join(" "), shell }];
+  if (EVALS.has(name)) return [{ text: args.join(" "), shell, stays: true }];
   if (POSIX_SHELLS.has(name)) return posixScripts(args, stdin).map((text) => ({ text, shell: "bash" }));
   if (POWERSHELLS.has(name)) return powershellScripts(name, args).map((text) => ({ text, shell: "powershell" }));
   const run = name === "cmd" ? args.findIndex((arg) => /^\/{1,2}[ck]$/i.test(arg)) : -1;

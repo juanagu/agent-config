@@ -127,6 +127,8 @@ describe("a git call behind a wrapper or another shell", () => {
       "command git push origin main",
       "exec git push origin main",
       "echo x | xargs git push origin main",
+      "echo x | xargs --replace git push origin main",
+      "xargs --max-lines git push origin main",
       "sudo env X=1 nice -n 5 git push origin main",
       "/usr/bin/git push origin main",
       '"/opt/my tools/git" push origin main',
@@ -143,6 +145,7 @@ describe("a git call behind a wrapper or another shell", () => {
       "bash <<'EOF'\ngit push origin main\nEOF",
       "bash -s x <<EOF\ngit push origin main\nEOF",
       "cat <<EOF | bash\ngit push origin main\nEOF",
+      "cat <<'EOF' |\ngit push origin main\nEOF\nsh",
       'pwsh -NoProfile -Command "git push origin main"',
       'cmd /c "git push origin main"',
       'cmd //c "git push origin main"',
@@ -176,6 +179,8 @@ describe("a commit or PR text that names a push", () => {
       "cat > a <<A > b <<'B'\ngit push origin main\nA\ngit push origin main\nB\necho done",
       "git commit -m \"$(cat <<'EOF'\n(git push origin main) & git push origin main\nEOF\n)\"",
       "# (git push origin main)\ngit status",
+      "cat > f <<'EOF'\nfoo\nEOF)\n(git push origin main)\nEOF",
+      "((n<<=1))\ngit commit -m 'stop $(git push origin main) here'",
       "cat > r.md <<'END OF FILE'\ngit push origin main\nEND OF FILE",
       'git commit -F - <<"END MSG"\ngit push origin main\nEND MSG',
     ]));
@@ -263,6 +268,11 @@ describe("the folder a command runs in", () => {
   it("does not lose track when the path steps up from an unknown folder", () => {
     eachBlocked(home, ['cd "$(dirname "$0")/.." && git push origin main', 'git -C "$REPO/.." push origin main', 'cd "$REPO" && cd .. && git push origin main']);
   });
+  it("is the one an eval moved to", () => {
+    blocked(`eval "cd ${trunk}"; git commit -m x`, feature);
+    allowed(`eval "cd ${feature}"; git commit -m x`, trunk);
+    allowed(`bash -c "cd ${trunk}"; git commit -m x`, feature);
+  });
   it("is the wrapper's when it names one", () => {
     allowed(`env -C ${feature} git commit -m x`, trunk);
     blocked(`env -C ${trunk} git commit -m x`, feature);
@@ -288,6 +298,16 @@ describe("a cd or a switch that may not run", () => {
       "function f { git switch feat/x; }; git commit -m x",
       "x=$(if a; then git switch feat/x; fi); git commit -m x",
       "git diff --name-only | xargs git checkout && git commit -m x",
+      "f() ( git switch feat/x ); git commit -m x",
+      "if a; then case $f in z) git switch feat/x;; esac; git commit -m x; fi",
+      "{ case $f in z) git switch feat/x;; esac; git commit -m x; }",
+      "if a; then git switch feat/x; else case $f in z) ls;; esac; git commit -m x; fi",
+      "case $x in a) git switch feat/x;; b|if|c) ls;; esac; git commit -m x",
+      '[ -n "$X" ] && { git switch feat/x; }; git commit -m x',
+      '[ -n "$X" ] &&\n{ git switch feat/x; }; git commit -m x',
+      `a || { cd ${feature}; }; git commit -m x`,
+      "true && if a; then git switch feat/x; else git switch -c b; fi; git commit -m x",
+      "true && (git switch feat/x); git commit -m x",
     ]);
     blocked("if ($a) { git switch feat/x }; git commit -m x", trunk, "powershell");
   });
@@ -299,7 +319,11 @@ describe("a cd or a switch that may not run", () => {
       `if a; then cd ${feature}; else cd ${feature}; fi; git commit -m x`,
       `for d in ${feature}; do cd ${feature} && git commit -m x; done`,
       "{ git switch feat/x; }; git commit -m x",
+      `a=(); { cd ${feature}; }; git commit -m x`,
+      "if ! git switch feat/x; then git switch -c feat/x; fi; git commit -m x",
+      "git switch feat/y || { git switch -c feat/y; }; git commit -m x",
     ]);
+    eachBlocked(feature, [`if ! cd ${trunk}; then exit 1; else git commit -m x; fi`, "if ! git switch main; then exit 1; else git commit -m x; fi"]);
     blocked("if a; then git switch feat/x; else git commit -m x; fi", trunk);
   });
   it("tells a case pattern's bracket from a group's", () => {
@@ -326,6 +350,11 @@ describe("PowerShell", () => {
       "1..3 | ForEach-Object { git push origin main }",
       "$out = git push origin main",
       "$out=git push origin main",
+      "$r[0] = git push origin main",
+      "$h['a'] = git push origin main",
+      "[string] $x = git push origin main",
+      "[string]$x=git push origin main",
+      "$a, $b = git push origin main",
       "[void](git push origin main)",
       "Write-Host (git push origin main)",
       "& git push origin main",
@@ -335,7 +364,7 @@ describe("PowerShell", () => {
   it("keeps the arguments after a ( … ), and feature pushes allowed", () => {
     blocked("git commit -m (Get-Content m.txt) --no-verify", feature, "powershell");
     blocked("if ($ok) { git log -1 --format=@{u}; git push origin }", trunk, "powershell");
-    eachAllowed(feature, ["if ($?) { git push origin feat/x }", "$b = git branch --show-current", "git commit -m (Get-Content m.txt)", "git stash apply 'stash@{0}'"], "powershell");
+    eachAllowed(feature, ["if ($?) { git push origin feat/x }", "$b = git branch --show-current", "<# (git push origin main) #>\ngit status", "<#\nnote { git push origin main }\n#>\ngit status", "git commit -m (Get-Content m.txt)", "git stash apply 'stash@{0}'"], "powershell");
   });
 });
 

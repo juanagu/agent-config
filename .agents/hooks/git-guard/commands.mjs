@@ -27,11 +27,14 @@ const inPattern = (s) => Boolean(s.open.at(-1)?.pattern);
 
 // `endedBy` is what followed the command: `(` and `)` for a group, `()` for a function's name, "pattern" for the `)` of
 // a `case` pattern, `{` and `}` for a PowerShell block, `&` for a background list, `;` for any end of a list (a line
-// break too), and "chain" for `&&`, `||` or a pipe, after which the same list goes on.
+// break too), and "chain" for `&&`, `||` or a pipe, after which the same list goes on. `isPattern` marks the words of a
+// `case` pattern, which run nothing.
 function endCommand(s, next, endedBy) {
   noteCase(s);
+  const isPattern = !s.noted && (endedBy === "pattern" || inPattern(s));
   s.noted = false;
-  s.segments.push({ text: s.current.trim(), nested: s.nested, stdin: [], endedBy });
+  s.segments.push({ text: s.current.trim(), nested: s.nested, stdin: [...s.piped], endedBy, isPattern });
+  if (endedBy !== "chain") s.piped = [];
   s.current = "";
   s.nested = [];
   s.i = next;
@@ -58,6 +61,8 @@ function closeParen(s) {
 }
 
 const EMPTY_PARENS = /\(\s*\)/y;
+// `a=()` is an empty array.
+const FUNCTION_NAME = /(?:^|\s)[^\s=]+\s*$/;
 
 // `f() { … }` defines a function, whose body is read as commands. `((` is arithmetic, or two groups: read apart, so
 // that its `<<` opens no heredoc here.
@@ -68,7 +73,7 @@ function scanParen(s) {
   if (s.ch === ")") return closeParen(s);
   if (inPattern(s)) return endCommand(s, s.i + 1, "chain");
   EMPTY_PARENS.lastIndex = s.i;
-  if (!s.powershell && EMPTY_PARENS.test(s.command)) return endCommand(s, EMPTY_PARENS.lastIndex, "()");
+  if (!s.powershell && FUNCTION_NAME.test(s.current) && EMPTY_PARENS.test(s.command)) return endCommand(s, EMPTY_PARENS.lastIndex, "()");
   if (!s.powershell && s.command[s.i + 1] !== "(" && BEFORE_GROUP.test(s.current.trim())) {
     s.open.push({ kind: "group" });
     return endCommand(s, s.i + 1, "(");
@@ -97,18 +102,23 @@ function scanHeredocOpener(s) {
 }
 
 // The bodies of the heredocs a line opened start after it. Each is the input of a command from its opener to the
-// line's end: `bash <<EOF`, `cat <<EOF | bash`.
+// line's end: `bash <<EOF`, `cat <<EOF | bash`. A line that ends in the pipe goes on after the bodies.
 function scanHeredocBodies(s) {
   if (s.ch !== "\n" || !s.heredocs.length) return false;
   const heredocs = s.heredocs.splice(0);
   let at = s.i;
   const bodies = heredocs.map((heredoc) => {
     const start = at + 1;
-    at = bodyEnd(s.command, at, heredoc);
+    at = bodyEnd(s.command, at, heredoc, false);
     return s.command.slice(start, at);
   });
-  endCommand(s, at, ";");
+  const pipes = s.current.trim() === "" && s.segments.at(-1)?.endedBy === "chain";
+  if (!pipes) endCommand(s, at, ";");
   heredocs.forEach(({ from }, k) => s.segments.slice(from).forEach((command) => command.stdin.push(bodies[k])));
+  if (pipes) {
+    s.piped = bodies;
+    s.i = at + 1;
+  }
   return true;
 }
 
@@ -129,12 +139,19 @@ function scanEnd(s) {
   return (s.ch === "\n" || s.ch === ";") && endCommand(s, s.i + 1, ";");
 }
 
-const STEPS = [scanContinuation, scanHereString, scanEscape, scanInsideQuote, scanComment, scanNested, scanQuoteOpen, scanHeredocOpener, scanHeredocBodies, scanParen, scanBlock, scanEnd, scanPlain];
+function scanBlockComment(s) {
+  if (!s.powershell || !s.command.startsWith("<#", s.i)) return false;
+  const end = s.command.indexOf("#>", s.i + 2);
+  s.i = end < 0 ? s.command.length : end + 2;
+  return true;
+}
 
-// The commands of a line in order: `{ text, nested, stdin, endedBy }`, where `nested` holds what each `( … )` in an
+const STEPS = [scanContinuation, scanHereString, scanEscape, scanInsideQuote, scanBlockComment, scanComment, scanNested, scanQuoteOpen, scanHeredocOpener, scanHeredocBodies, scanParen, scanBlock, scanEnd, scanPlain];
+
+// The commands of a line in order: `{ text, nested, stdin, endedBy, isPattern }`, where `nested` holds what each `( … )` in an
 // argument runs and `stdin` the heredoc bodies it could read. `spend` throws when the time to read the line is up.
 export function splitCommands(command, shell = "bash", spend = () => {}) {
-  const s = { ...newScan(command, shell), nested: [], heredocs: [], open: [], noted: false, braces: [], spend };
+  const s = { ...newScan(command, shell), nested: [], heredocs: [], piped: [], open: [], noted: false, braces: [], spend };
   while (s.i < command.length) {
     s.ch = command[s.i];
     STEPS.find((step) => step(s));
