@@ -1,7 +1,7 @@
 // The word-reading half of the shell parse: quotes, escapes, `$'…'` strings and PowerShell here-strings
 // turned into the words the shell would pass on. Nothing here knows git.
 
-import { hereStringEnd, scanDouble, startsToken } from "./quote-scan.mjs";
+import { closingBacktick, hereStringEnd, scanDouble, scanSubstitution, startsToken } from "./quote-scan.mjs";
 
 export const ANSI_C = "$'";
 const HERE_STRING = /^@(['"])[ \t]*\r?\n/;
@@ -153,6 +153,58 @@ export function tokens(segment, shell = "bash") {
     }
   }
   if (word !== null) words.push(word);
+  return words;
+}
+
+// A redirection: the file descriptor or `&` before it is the shell's too, and the next word is its file.
+const REDIRECT = /(?:>>|>\||>&|<<<|<<-?|<&|<>|[<>])/y;
+const FILE_DESCRIPTOR = /^(?:\d+|&|\*|\{\w+\})$/;
+
+// Where a `$( … )`, a `( … )` or, in bash, a backtick pair opening at `i` ends, or -1.
+function nestedEnd(segment, i, powershell) {
+  if (segment[i] === "(") return Math.min(scanSubstitution(segment, i + 1, powershell) + 1, segment.length);
+  return segment[i] === "`" && !powershell ? Math.min(closingBacktick(segment, i) + 1, segment.length) : -1;
+}
+
+// The words one command is run with, as tokens() reads them, except that a redirection and its file are left out
+// (`git push origin 2>&1` has one argument), and a `( … )` or backtick pair outside quotes is one word whose content is
+// left out, since whoever reads the command reads that on its own (`$(git branch --show-current)` is `$(…)`).
+export function callWords(segment, shell = "bash") {
+  const powershell = shell === "powershell";
+  const mark = powershell ? "`" : "\\";
+  const words = [];
+  let word = null;
+  let isFile = false;
+  const add = (text, next) => ((word = (word ?? "") + text), next);
+  const end = () => {
+    if (word === null) return;
+    if (!isFile) words.push(word);
+    isFile = false;
+    word = null;
+  };
+  for (let i = 0; i < segment.length; ) {
+    const ch = segment[i];
+    const part = readWordPart(segment, i, powershell);
+    if (part) {
+      i = add(part.text, part.next);
+      continue;
+    }
+    const nested = nestedEnd(segment, i, powershell);
+    REDIRECT.lastIndex = i;
+    if (nested >= 0) i = add(ch === "(" ? "(…)" : "`…`", nested);
+    else if (!powershell && segment.startsWith("$$", i)) i = add("$$", i + 2);
+    else if (ch === mark && i + 1 < segment.length) i = add(segment[i + 1], i + 2);
+    else if (/\s/.test(ch)) {
+      end();
+      i++;
+    } else if (REDIRECT.test(segment) && segment[REDIRECT.lastIndex] !== "(") {
+      if (word !== null && FILE_DESCRIPTOR.test(word)) word = null;
+      end();
+      isFile = true;
+      i = REDIRECT.lastIndex;
+    } else i = add(ch, i + 1);
+  }
+  end();
   return words;
 }
 

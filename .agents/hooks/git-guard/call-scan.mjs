@@ -3,7 +3,7 @@
 // rules. A rule supplies `find(word)` (the match a word makes, or null) and `reason(raws, index, match)`;
 // this file knows no CLI. Fail closed: a declared word is a call wherever it sits.
 import path from "node:path";
-import { foldContinuations, splitSegments } from "./shell-parse.mjs";
+import { foldContinuations, splitSegments } from "./segments.mjs";
 import { rawWords } from "./quote-scan.mjs";
 import { HEREDOC, substitutionTexts } from "./substitutions.mjs";
 
@@ -14,7 +14,34 @@ const LEADING = /^.*(\$\(|`|[<>]\()|^[({&]+/;
 const TRAILING = /[)`};"']+$/;
 // `source` and `.` run the heredoc in the current shell, so they count as one.
 const SHELL_WORDS = `\\b(?:${SHELLS}|source)\\b|(?<=^|[\\s;&|(])\\.(?=\\s)`;
-export const SHELL_HEREDOC = new RegExp(`(?:${SHELL_WORDS})[^\\n]*<<-?\\s*(['"]?)(\\w+)\\1[^\\n]*\\n([\\s\\S]*?)\\n\\s*\\2(?=\\s|$)`, "g");
+const SHELL_WORD = new RegExp(SHELL_WORDS);
+const HEREDOC_OPENERS = /<<-?[ \t]*(['"]?)(\w+)\1/g;
+
+// The bodies of the heredocs fed to a shell: opened after a shell's name on the same line, the last opener whose
+// closing line exists. Read a line at a time, because one pattern over the whole text takes minutes on a long one.
+function shellHeredocs(text) {
+  const bodies = [];
+  const unclosed = new Set();
+  const closing = (delimiter, from) => {
+    if (unclosed.has(delimiter)) return null;
+    const pattern = new RegExp(`\\n[^\\S\\n]*${delimiter}(?=\\s|$)`, "g");
+    pattern.lastIndex = from;
+    const found = pattern.exec(text);
+    if (!found) unclosed.add(delimiter);
+    return found;
+  };
+  for (let start = 0; start < text.length; ) {
+    const stop = text.indexOf("\n", start);
+    if (stop < 0) break;
+    const line = text.slice(start, stop);
+    const shell = line.includes("<<") ? line.search(SHELL_WORD) : -1;
+    const openers = shell < 0 ? [] : [...line.slice(shell).matchAll(HEREDOC_OPENERS)].map((m) => m[2]).reverse();
+    const end = openers.reduce((found, delimiter) => found ?? closing(delimiter, stop), null);
+    if (end) bodies.push(text.slice(stop + 1, end.index));
+    start = end ? end.index + end[0].length : stop + 1;
+  }
+  return bodies;
+}
 
 // A value the shell works out at run time (`$E`, `$(cat env)`, a glob, `produc"tion"`) could be any
 // environment, so it is read as a protected one.
@@ -138,10 +165,17 @@ function segmentReason(segment, calls, shell) {
   return null;
 }
 
+// Some patterns here and in env-mentions.mjs take time that grows with the square of the line, and a hook that outlasts its timeout lets
+// the command run. A longer line that names a guarded CLI is refused by the error (fail-closed.mjs).
+const LONGEST_LINE = 50_000;
+export function assertReadable(commandLine) {
+  if (commandLine.length > LONGEST_LINE) throw new Error("the line is too long to read");
+}
+
 // The first reason `calls` gives for a call anywhere in the line, or null.
 export function scanCommandLine(commandLine, calls, shell = "bash") {
   // Folded first, so `bash \` + newline + `<<EOF` is still a shell receiving a heredoc.
-  for (const [, , , body] of foldContinuations(commandLine, shell).matchAll(SHELL_HEREDOC)) {
+  for (const body of shellHeredocs(foldContinuations(commandLine, shell))) {
     const reason = scanCommandLine(body, calls, shell);
     if (reason) return reason;
   }

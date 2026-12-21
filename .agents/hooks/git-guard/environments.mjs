@@ -6,8 +6,8 @@
 // call to it, wherever it sits, because the ways a shell can run a word (runners, wrappers, substitutions)
 // have no end; a word that only mentions the CLI (`grep cli notes`) is the rare false refusal.
 import { CONFIG_HINT } from "./config.mjs";
-import { UNKNOWN, argsFrom, commandName, lower, readArgs, scanCommandLine, toList, viaRunner, wordCandidates } from "./call-scan.mjs";
-import { foldContinuations } from "./shell-parse.mjs";
+import { UNKNOWN, argsFrom, assertReadable, commandName, lower, readArgs, scanCommandLine, toList, viaRunner, wordCandidates } from "./call-scan.mjs";
+import { foldContinuations } from "./segments.mjs";
 
 const HELP_FLAGS = new Set(["--help", "-h", "--version"]);
 
@@ -81,5 +81,6 @@ function callReason(raws, start, rule) {
 // The reason to refuse a whole command line, or null.
 export function environmentReason(command, rules, shell = "bash") {
   if (!rules.length || !mentionsDeclared(foldContinuations(command, shell), rules)) return null;
+  assertReadable(command);
   return scanCommandLine(command, { find: (word) => ruleFor(rules, word), reason: callReason }, shell);
 }

@@ -28,9 +28,11 @@ export function unreadableLineReason(command, loadConfig) {
   }
 }
 
+export const configErrorMessage = (what, error) =>
+  `The guard's config file cannot be read, so it cannot tell what ${what} may do: ${error.message}. Fix or move that file (the user does this; do not edit it unless asked), then try again.`;
+
 // The reason to refuse a line when the config file cannot be read, or null when the line names no
 // git, gh or wrangler: without the config only those can be told apart, and the rest still runs.
 export function configErrorReason(command, error) {
-  if (!ALWAYS_GUARDED.test(command)) return null;
-  return `The guard's config file cannot be read, so it cannot tell what this command may do: ${error.message}. Fix or move that file (the user does this; do not edit it unless asked), then run the command again.`;
+  return ALWAYS_GUARDED.test(command) ? configErrorMessage("this command", error) : null;
 }

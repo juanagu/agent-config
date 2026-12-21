@@ -2,7 +2,7 @@
 // name is a commit, and whether the repo is a poc. Every read runs git, so ask only when the answer matters.
 import { execFileSync } from "node:child_process";
 
-const DEFAULT_TRUNKS = ["main", "master"];
+export const DEFAULT_TRUNKS = ["main", "master"];
 // Loaded rather than imported: without the file (an older project install) every repo is startup,
 // so a missing mode never relaxes a rule.
 const modes = await import("../mode.mjs").catch(() => null);
