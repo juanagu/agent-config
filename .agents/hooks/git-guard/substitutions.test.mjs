@@ -267,6 +267,22 @@ describe("round four: reading nested text, fail-closed fallback, heredoc mention
       else process.env.GIT_GUARD_CONFIG = previous;
     }
   });
+  it("names the config file when it holds valid JSON that is not an object", () => {
+    const file = path.join(home, "list-config.json");
+    const previous = process.env.GIT_GUARD_CONFIG;
+    process.env.GIT_GUARD_CONFIG = file;
+    try {
+      for (const text of ["null", '"x"', "[]"]) {
+        writeFileSync(file, text);
+        const reason = check("git status", repo, "bash");
+        assert.ok(reason?.includes(file), `${text}: ${reason}`);
+        assert.match(reason, /no JSON object/);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.GIT_GUARD_CONFIG;
+      else process.env.GIT_GUARD_CONFIG = previous;
+    }
+  });
   it("refuses a git line when the fail-closed fallback itself throws", () => {
     const broken = () => {
       throw new Error("unreadable config");
@@ -296,5 +312,38 @@ describe("round four: nesting cost", () => {
     blocked(line);
     blocked(`echo "${line}"`);
     assert.ok(Date.now() - started < 1000, "30 levels must be refused in under a second");
+  });
+  it("reads bare and quoted substitutions alternating 50 levels deep before a push, well inside the hook's timeout", () => {
+    let nested = "$(echo a)";
+    for (let i = 0; i < 50; i++) nested = i % 2 ? `"$(echo ${nested})"` : `$(echo ${nested})`;
+    for (const shell of ["bash", "powershell"]) {
+      const started = Date.now();
+      allowed(`echo ${nested}`, shell);
+      blocked(`echo ${nested}; git push --force origin main`, shell);
+      assert.ok(Date.now() - started < 5000, `${shell}: 50 levels must be read in seconds`);
+    }
+  });
+  it("refuses a line it is still reading when its time is up, and only one that names a guarded command", () => {
+    assert.equal(check("git status; git log", repo, "bash", -1), UNREADABLE_LINE_REASON);
+    assert.equal(check("echo a; echo b", repo, "bash", -1), null);
+  });
+  it("reads a long run of blanks quickly", () => {
+    const started = Date.now();
+    blocked(`echo ${" ".repeat(50_000)}; git push --force origin main`);
+    assert.ok(Date.now() - started < 5000, "50,000 blanks must be read in seconds");
+  });
+  it("reads a repeated branch switch each time", () => {
+    blocked("x=$(git switch main); git switch feat/x; x=$(git switch main); git switch feat/x; x=$(git switch main); git commit -m x");
+    allowed("x=$(git switch main); git switch feat/x; x=$(git switch main); git switch feat/x; git commit -m x");
+  });
+  it("reads the same text again once an earlier command switched branch", () => {
+    allowed("echo $(git commit -m x)");
+    blocked("echo $(git commit -m x); git switch main; echo $(git commit -m x)");
+  });
+  it("still reads a string inside a bare substitution, one beside it, and one after `$$`", () => {
+    blocked(`echo $$'\\' ' $(' "$(git push --force origin main)" ''`);
+    blocked('echo $(echo "$(git push --force origin main)")');
+    blocked('echo $(date) "$(git push --force origin main)"');
+    blocked('echo `echo "$(git push --force origin main)"`');
   });
 });

@@ -27,7 +27,9 @@ export function readConfig() {
   const file = configPath();
   if (!existsSync(file)) return {};
   try {
-    return JSON.parse(readFileSync(file, "utf8"));
+    const config = JSON.parse(readFileSync(file, "utf8"));
+    if (config === null || typeof config !== "object" || Array.isArray(config)) throw new Error("it holds no JSON object");
+    return config;
   } catch (error) {
     throw new ConfigError(file, error);
   }

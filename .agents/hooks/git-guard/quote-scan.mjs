@@ -11,6 +11,7 @@ const KEYWORD_BEFORE = /(?:^|[\s;&|(){])(?:then|do|else|elif|if|while|until|time
 export const MAX_DEPTH = 64;
 export class NestingTooDeep extends Error {}
 let nesting = 0;
+const KEYWORD_REACH = 8;
 const KEYWORD = /(case|in|esac)(?![\w.-])/y;
 const WORD_START = /[\s;&|({]/;
 const COMMENT_START = /[\s;&|(]/;
@@ -145,7 +146,10 @@ function skipHeredocBodies(s) {
 // Whether a word starting at `s.j` begins a command: first in the substitution, after a separator or `)`
 // that ends a pattern, or after a keyword such as `then`. `echo case` does not.
 function inCommandPosition(s) {
-  const before = s.text.slice(s.start, s.j).replace(/[ \t]+$/, "");
+  let end = s.j;
+  while (end > s.start && (s.text[end - 1] === " " || s.text[end - 1] === "\t")) end--;
+  // Enough for the longest keyword and the character before it: the whole prefix would be read at every word.
+  const before = s.text.slice(Math.max(s.start, end - KEYWORD_REACH), end);
   return before === "" || SEPARATOR_BEFORE.test(before) || before.endsWith(")") || KEYWORD_BEFORE.test(before);
 }
 
@@ -161,7 +165,7 @@ function trackCase(s) {
   if (s.powershell || !(s.j === 0 || WORD_START.test(s.text[s.j - 1]))) return false;
   KEYWORD.lastIndex = s.j;
   const word = KEYWORD.exec(s.text)?.[1];
-  if (word !== "in" && !inCommandPosition(s)) return false;
+  if (!word || (word !== "in" && !inCommandPosition(s))) return false;
   if (word === "case") s.cases.push({ state: "head" });
   else if (word === "in" && top?.state === "head") top.state = "pattern";
   else if (word === "esac" && top && top.state !== "head") s.cases.pop();

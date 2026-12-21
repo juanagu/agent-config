@@ -113,20 +113,25 @@ function checkGit(parsedGit, dir, state) {
   return null;
 }
 
+// A hook that outlasts its timeout (15 s, the shortest registered) lets the command run, so a line still being
+// read by the git rules after this long, both readings included, is refused.
+const CHECK_BUDGET_MS = 8000;
+
 // A tool that does not say which shell runs (Cursor, Antigravity; on Windows usually PowerShell) is read
 // both ways, and refused if either reading refuses.
-export function check(command, cwd, shell) {
+export function check(command, cwd, shell, budgetMs = CHECK_BUDGET_MS) {
+  const deadline = Date.now() + budgetMs;
   for (const reading of shell ? [shell] : unknownShellReadings()) {
-    const reason = checkOrRefuse(command, cwd, reading);
+    const reason = checkOrRefuse(command, cwd, reading, deadline);
     if (reason) return reason;
   }
   return null;
 }
 
 // An error while reading a line refuses it when it names git, gh or a declared CLI (fail-closed.mjs).
-function checkOrRefuse(command, cwd, shell) {
+function checkOrRefuse(command, cwd, shell, deadline) {
   try {
-    return checkAs(command, cwd, shell);
+    return checkAs(command, cwd, shell, deadline);
   } catch (error) {
     if (error instanceof ConfigError) return configErrorReason(command, error);
     return unreadableLineReason(command, readConfig);
@@ -139,24 +144,41 @@ export function unknownShellReadings(platform = process.platform) {
   return platform === "win32" ? ["bash", "powershell"] : ["bash"];
 }
 
-function checkAs(command, cwd, shell) {
+function checkAs(command, cwd, shell, deadline) {
   const config = readConfig();
   const environment = environmentReason(command, loadEnvironmentRules(config), shell);
   if (environment) return environment;
   const database = databaseReason(command, loadDatabaseRules(config), shell);
   if (database) return database;
   if (!/\b(git|gh)\b/.test(foldContinuations(command, shell))) return null;
-  return checkSegments(command, newDirectoryState(cwd), shell, { config, served: null, branches: new Map() });
+  return checkSegments(command, newDirectoryState(cwd), shell, { config, served: null, branches: new Map(), seen: new Set(), deadline });
+}
+
+// Nested substitutions are found by more than one route, so without this the work doubles at each level. The
+// same text in the same folder and on the same branches gives the same answer. One that switched a branch is
+// read again next time, since the switch it records is part of its effect.
+function checkSegments(command, dirs, shell, state) {
+  const branches = JSON.stringify([...state.branches]);
+  const key = JSON.stringify([dirs.current, branches, command]);
+  if (state.seen.has(key)) return null;
+  const reason = readSegments(command, dirs, shell, state);
+  if (JSON.stringify([...state.branches]) === branches) state.seen.add(key);
+  return reason;
+}
+
+function spendTime(state) {
+  if (Date.now() > state.deadline) throw new Error("the line takes too long to read");
 }
 
 // The git rules over one command line. What a double-quoted string or here-string runs (`$( … )`, backticks)
 // is read as a command of its own, in a copy of the directory state, since a subshell's `cd` does not stay.
-function checkSegments(command, dirs, shell, state) {
+function readSegments(command, dirs, shell, state) {
   for (const inner of heredocSubstitutions(command, shell)) {
     const reason = checkSegments(inner, newDirectoryState(dirs.current), shell, state);
     if (reason) return reason;
   }
   for (const segment of splitSegments(command, shell)) {
+    spendTime(state);
     for (const inner of segmentSubstitutions(segment, shell)) {
       const reason = checkSegments(inner, newDirectoryState(dirs.current), shell, state);
       if (reason) return reason;

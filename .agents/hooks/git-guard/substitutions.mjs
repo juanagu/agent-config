@@ -28,7 +28,8 @@ export function quotedSubstitutions(segment, shell = "bash") {
 }
 
 // Everything a segment runs from inside itself: the quoted substitutions and the bare `$( … )` and
-// backticks outside any quote (`echo $(git push)`, `x=$(…)`).
+// backticks outside any quote (`echo $(git push)`, `x=$(…)`). A string inside a bare body is listed here and
+// again when that body is read, so whoever reads these must not read one text twice (git-guard.mjs, `seen`).
 export function segmentSubstitutions(segment, shell = "bash") {
   const bare = scanBare(segment, shell === "powershell").map((range) => rangeText(segment, range));
   return [...quotedSubstitutions(segment, shell), ...bare];
