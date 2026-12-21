@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { check, unknownShellReadings, worktreeRecipe } from "./git-guard.mjs";
+import { check, unknownShellReadings } from "./git-guard.mjs";
+import { worktreeRecipe } from "./served-checkout.mjs";
 
 const HOOK = path.join(import.meta.dirname, "git-guard.mjs");
 const onWindows = process.platform === "win32";
