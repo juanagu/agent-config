@@ -47,8 +47,7 @@ function updateThenRerun(flags) {
 
 async function installEverywhere(flags) {
   const home = flags.home ?? homedir();
-  const prompter = createPrompter({ file: answersFile(home), repoDir, ...flags });
-  if (process.env.AGENT_CONFIG_REF) prompter.rememberPinnedRef(process.env.AGENT_CONFIG_REF);
+  const prompter = createPrompter({ file: answersFile(home), ...flags });
   const installed = {};
   // Saved after every tool: an interrupted run keeps the answers and the hashes of what it wrote.
   for (const tool of flags.tools) {
