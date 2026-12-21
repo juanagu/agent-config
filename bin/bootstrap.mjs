@@ -47,7 +47,8 @@ try {
   if (namedRef) savePin(home, dir, namedRef);
 
   if (!existsSync(join(dir, INSTALLER))) fail(`${dir} has no ${INSTALLER}. Is it a clone of this repo?`);
-  process.exit(runNode(join(dir, INSTALLER), passthrough));
+  // The clone is already up to date, so the installer has nothing to pull.
+  process.exit(runNode(join(dir, INSTALLER), passthrough.filter((arg) => arg !== "--update")));
 } catch (error) {
   fail(error.message);
 }
