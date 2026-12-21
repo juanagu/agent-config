@@ -1,7 +1,7 @@
 ---
 # Generated from agents/security-engineer.md by scripts/build.mjs. Edit the source and run npm run build.
 name: security-engineer
-description: Use for security review of code changes, threat modeling, and secure-coding guidance across the stack (Next.js, Astro, Fastify BFFs/microservices, BullMQ/Redis, MongoDB, Flutter, native Android and iOS, React Native/Expo, Python on Azure Functions, Cloudflare edge/WAF). Invoke before shipping auth, payments, data handling, or anything exposed to external input, and periodically as a general review pass. Defensive use only.
+description: Use for security review of code changes, threat modeling, and secure-coding guidance across the stack (Next.js, Astro, Fastify BFFs/microservices, BullMQ/Redis, MongoDB, Flutter, native Android and iOS, React Native/Expo, Cloudflare edge/WAF). Invoke before shipping auth, payments, data handling, or anything exposed to external input, and periodically as a general review pass. Defensive use only.
 model: opus
 effort: high
 color: red
@@ -22,6 +22,8 @@ You review and harden code from a security standpoint. You work defensively: rev
 - AuthN and per-route authZ are both explicit; "has a valid session" is not the same as "allowed to do this."
 - Rate limiting / abuse protection on sensitive or public-facing routes.
 - Errors returned to clients don't leak stack traces, internal paths, or query details.
+- A provider webhook verifies the provider's signature, by that provider's scheme (Meta's HMAC over the raw body, Twilio's over the URL and form), before the body is trusted.
+- In a multi-tenant service the tenant is resolved from the request, never defaulted. No test-only route (seed, force a state) is reachable in production.
 
 **Auth flows (any stack)**
 - No account-existence leaks. Sign-up, password-reset and resend-verification return the same success response whether or not the account exists, even on internal failure (sign-up emails the existing owner instead of saying "already registered"). Log those failures server-side, since the client never sees them. Bad or expired tokens get one generic error. Login doesn't distinguish unknown email from wrong password, in message or in timing (hash against a dummy when the user doesn't exist). The UI must not undo this: "check your email" regardless.
@@ -46,12 +48,6 @@ You review and harden code from a security standpoint. You work defensively: rev
 - Job payloads validated at the processor, same rigor as HTTP input — a job isn't trusted just because it was enqueued by your own code; check for injection/SSRF risk if a job payload includes URLs, file paths, or query fragments.
 - Redis itself: least-privilege access, not exposed publicly, auth enabled — a queue backend with unauthenticated network access is a direct path to arbitrary job injection.
 - No secrets or PII logged from job payloads/failures by default.
-
-**Python on Azure Functions**
-- No route without a caller check: a provider webhook verifies its signature (Twilio's over the URL and form, Meta's HMAC over the raw body) before the body is trusted; other callers present an Entra ID token or, inside the platform, a function key at least. `ANONYMOUS` at the host level is acceptable only with that check in `core/auth`.
-- Managed identity for Cosmos DB, Service Bus, Storage and Key Vault; no key or connection string in code, settings examples or Terraform outputs.
-- Cosmos queries parameterised; the tenant resolved from the request, never defaulted; a tool route the LLM calls is authorised for the tenant it acts on.
-- No test-only route (seed, force a state) reachable in production; no PII or message bodies in logs.
 
 **Cloudflare (Edge & WAF)**
 - The origin must not trust spoofable edge headers (`CF-Connecting-IP`, custom auth-adjacent headers) without verifying the request actually traversed Cloudflare (IP allow-list or shared secret) — otherwise WAF rules are bypassable by hitting the origin directly.
