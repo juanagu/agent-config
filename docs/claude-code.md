@@ -62,7 +62,7 @@ Don't use Context7's own setup (`npx ctx7 setup`) on top: it writes `~/.claude/r
 
 ## Session effort
 
-Agents carry their own `effort` (`medium` in both tiers, `technical-writer` `low`); the main session's comes from your user settings, which agent-config doesn't manage because the key names a model ID that goes stale. The standards keep the session at medium, so set it once in `~/.claude/settings.json`, under each model you run:
+Agents carry their own `effort` (`medium` in both tiers, except `security-engineer` on `high` and `technical-writer` on `low`); the main session's comes from your user settings, which agent-config doesn't manage because the key names a model ID that goes stale. The standards keep the session at medium, so set it once in `~/.claude/settings.json`, under each model you run:
 
 ```json
 "modelSettings": {
@@ -72,6 +72,8 @@ Agents carry their own `effort` (`medium` in both tiers, `technical-writer` `low
 ```
 
 Why medium: on FrontierCode 2.0, [Anthropic's release figures](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) put Opus 5.6 at 56% on medium against 57.6% on xhigh, and Sonnet 5.6 at 47% against 52.1%, and each step up costs more per task. Raise one dispatch or session for a stated reason (`AGENTS.md`, Agents).
+
+Why `security-engineer` is on high: it runs rarely, and a missed hole costs far more than triaging a false alarm. In [CodeRabbit's review tests](https://www.coderabbit.ai/blog/claude-opus-sonnet-5-6-code-review), Opus 5.6 caught 85.1% of critical bugs on high against 80.7% on medium; they are general bugs, not a security benchmark, and xhigh did worse (78.1%), so don't go past high. `code-reviewer` stays on medium: it runs on every PR, all known issues move less (75.5% against 73.8%), and comments get noisier as effort rises.
 
 **Medium assumes the 5.6 models.** The agents name `opus` and `sonnet`, which mean Opus 5.6 and Sonnet 5.6 from Claude Code v2.1.354 on, and later than that on Enterprise plans (an admin turns them on) and some cloud providers. Opus 5.5 loses far more on medium (31% on the same benchmark), so run `claude update` first. Where `opus` is still 5.5, keep high: `"claude-opus-5-5": { "effortLevel": "high" }` for the session, and `effort: high` on the judgment agents, in a fork's `agents/` ([customizing](customizing.md)) or, in a project install, in its `.claude/agents/`. Don't edit the installed clone: an update refuses to run over uncommitted changes.
 
