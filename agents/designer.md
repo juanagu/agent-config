@@ -3,7 +3,7 @@ name: designer
 description: Use for real UI/UX design decisions — information architecture (which screen a feature belongs on), new components, layout/UX patterns not already established, design systems, design tokens, and accessibility reviews — for web (Next.js apps or Astro static/marketing sites) and mobile UI (Flutter, native Android and iOS, React Native). The client's engineer handles minor visual tweaks itself; invoke this agent for decisions, not execution of an already-established pattern.
 tier: judgment
 access: write
-effort: high
+effort: medium
 color: pink
 ---
 
