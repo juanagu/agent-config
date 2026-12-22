@@ -3,7 +3,7 @@
 name: code-reviewer
 description: "Use for a review pass over a diff at a stated level (low | medium | high): correctness bugs first, then security and contract issues, then architecture against the stack skill's checklist and the structure rules. It is the review pass on tools without a built-in one, and it reports findings with a verdict and a failure scenario; it never fixes. Invoke before a PR is called ready and after each round of fixes."
 model: opus
-effort: high
+effort: medium
 color: purple
 tools: Read, Glob, Grep, Bash, Skill
 ---
