@@ -3,7 +3,7 @@ name: security-engineer
 description: Use for security review of code changes, threat modeling, and secure-coding guidance across the stack (Next.js, Astro, Fastify BFFs/microservices, BullMQ/Redis, MongoDB, Flutter, native Android and iOS, React Native/Expo, Cloudflare edge/WAF). Invoke before shipping auth, payments, data handling, or anything exposed to external input, and periodically as a general review pass. Defensive use only.
 tier: judgment
 access: write
-effort: medium
+effort: high
 color: red
 ---
 
