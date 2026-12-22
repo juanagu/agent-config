@@ -71,7 +71,11 @@ Agents carry their own `effort` (`medium` in both tiers, `technical-writer` `low
 }
 ```
 
-Why medium: on FrontierCode 2.0, [Anthropic's release figures](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) put Opus 5.6 at 56% on medium against 57.6% on xhigh, and Sonnet 5.6 at 47% against 52.1%, and each step up costs more per task. Raise one dispatch or session for a stated reason (`AGENTS.md`, Agents). When the model changes, move the key to the new ID and check the choice against the new figures.
+Why medium: on FrontierCode 2.0, [Anthropic's release figures](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) put Opus 5.6 at 56% on medium against 57.6% on xhigh, and Sonnet 5.6 at 47% against 52.1%, and each step up costs more per task. Raise one dispatch or session for a stated reason (`AGENTS.md`, Agents).
+
+**Medium assumes the 5.6 models.** The agents name `opus` and `sonnet`, which mean Opus 5.6 and Sonnet 5.6 from Claude Code v2.1.354 on, and later than that on Enterprise plans (an admin turns them on) and some cloud providers. Opus 5.5 loses far more on medium (31% on the same benchmark), so run `claude update`, and where `opus` is still 5.5, set the judgment agents back to `effort: high` in `agents/` and rebuild.
+
+When the model changes, move the key to the new ID and check the choice against the new figures.
 
 ## Check it worked
 
