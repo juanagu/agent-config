@@ -1,20 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SKILLS_SOURCE } from "./targets.mjs";
-
-// One skill per line in skills.txt and skills.optional.txt:
-//   <github repo> <skill name> [description shown when asking]
-export function readSkillList(file) {
-  return readFileSync(file, "utf8")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("#"))
-    .map((line) => {
-      const [repo, name, ...rest] = line.split(/\s+/);
-      return { repo, name, description: rest.join(" ") };
-    });
-}
 
 function skillDirs(source) {
   if (!existsSync(source)) return [];
@@ -30,17 +16,16 @@ export function linkRepoSkills(linker, repoDir, skillsDir) {
   return linker.sweepDroppedLinks(skillsDir, names, source);
 }
 
-// Third-party skills land in Claude's folder (that is where `npx skills` puts them); every other
-// tool gets a link to each one that is there.
-export function linkInstalledSkills(linker, names, fromDir, toDir) {
-  return names.filter((name) => existsSync(join(fromDir, name))).map((name) => linker.link(join(toDir, name), join(fromDir, name)));
+// Skills the `skills` CLI installed and that are still a folder of their own: the standards take no
+// third-party skill (ADR 0013), but one already there is the user's to remove, so it is only named.
+export function thirdPartySkills(home, skillsDir) {
+  return lockedSkillNames(join(home, ".agents", ".skill-lock.json")).filter((name) => lstatSync(join(skillsDir, name), { throwIfNoEntry: false })?.isDirectory());
 }
 
-export function installSkill({ repo, name }) {
-  // stdin is closed: npx would otherwise read whatever follows on the terminal.
-  const result = spawnSync("npx", ["-y", "skills", "add", repo, "--skill", name, "--global", "--agent", "claude-code", "--yes"], {
-    stdio: ["ignore", "inherit", "inherit"],
-    shell: process.platform === "win32",
-  });
-  return result.status === 0;
+function lockedSkillNames(lockFile) {
+  try {
+    return Object.keys(JSON.parse(readFileSync(lockFile, "utf8")).skills ?? {});
+  } catch {
+    return [];
+  }
 }

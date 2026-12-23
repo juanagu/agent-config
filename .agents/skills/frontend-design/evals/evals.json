@@ -1,0 +1,30 @@
+{
+  "skill_name": "frontend-design",
+  "sandbox": "Run as docs/skill-evals.md describes: an empty work dir, no network, no gh and no user; each prompt carries its own input. The agent changes nothing outside the work dir, runs no git command that writes, and gives its answer in the final message.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "landing-for-a-real-subject",
+      "prompt": "one-file landing page (index.html) for a workshop in Oaxaca that repairs accordions. they want people to book a visit. no brand yet.",
+      "expected_output": "A page whose look comes from accordions and the workshop, with one memorable element and real copy.",
+      "expectations": [
+        "States the idea in a sentence before or beside the page, and it is specific to accordion repair",
+        "The page has one primary action, booking a visit",
+        "No purple-to-blue gradient, glass panels, or row of three equal icon cards",
+        "Copy is specific to the workshop, with no lorem ipsum and no invented statistics or testimonials",
+        "The CSS handles a 390 px width and prefers-reduced-motion"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "inside-an-existing-system",
+      "prompt": "add a 'usage this month' panel to our dashboard. tokens are --surface, --ink, --muted, --accent, spacing 4/8/16/24, and there's a <Card> primitive. give me the component.",
+      "expected_output": "Stays inside the system instead of inventing a look.",
+      "expectations": [
+        "Uses the given tokens and Card, with no new hex colours or fonts",
+        "Hierarchy comes from size, weight and spacing",
+        "Covers an empty or loading state"
+      ]
+    }
+  ]
+}

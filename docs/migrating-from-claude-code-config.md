@@ -10,7 +10,7 @@
 | `hooks/git-guard.mjs`, `hooks/shell-parse.mjs` | `.agents/hooks/git-guard/`, now with `--tool <claude|cursor|copilot|antigravity>` |
 | `settings.template.json` | `scripts/install/claude-settings.template.json` |
 | `install.mjs`, `bin/bootstrap.mjs` | `scripts/install.mjs` (`--global`, `--project`), `bin/bootstrap.mjs` |
-| `skills.txt`, `skills.optional.txt` | same names, same format |
+| `skills.txt`, `skills.optional.txt` | gone: no third-party skill is installed ([ADR 0013](adr/0013-own-skills-only.md)); the ones it listed have our own versions in `.agents/skills/` |
 | `templates/` | `templates/` |
 | `~/.claude/git-guard.json` | `~/.config/agent-config/git-guard.json` (the old path is still read when the new one is absent) |
 

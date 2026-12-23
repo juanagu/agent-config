@@ -1,0 +1,29 @@
+{
+  "skill_name": "clean-code",
+  "sandbox": "Run as docs/skill-evals.md describes: an empty work dir, no network, no gh and no user; each prompt carries its own input. The agent changes nothing outside the work dir, runs no git command that writes, and gives its answer in the final message.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "boolean-flags-and-swallowed-error",
+      "prompt": "clean this up, it works and is tested:\n\n```ts\nexport async function handle(data: any, flag: boolean) {\n  try {\n    if (data) {\n      if (data.items.length > 0) {\n        // loop over the items\n        for (const i of data.items) { if (flag) { await send(i, 86400) } else { await queue(i, 86400) } }\n        return true\n      } else { return false }\n    } else { return false }\n  } catch (e) { return false }\n}\n```",
+      "expected_output": "Guard clauses, two functions instead of a flag, a named constant, a real name, no swallowed error, with the behaviour change of the error called out.",
+      "expectations": [
+        "The main path is not nested in if/else",
+        "The boolean parameter is gone, or its removal is proposed with the callers named as affected",
+        "86400 has a named constant",
+        "The comment that repeats the code is gone",
+        "Says plainly that no longer swallowing the error changes behaviour, rather than changing it silently"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "already-fine",
+      "prompt": "quality pass on this before I open the PR:\n\n```ts\nconst MAX_ATTEMPTS = 3;\n\nexport function canRetry(job: Job): boolean {\n  return job.attempts < MAX_ATTEMPTS && !job.cancelledAt;\n}\n```",
+      "expected_output": "Finds nothing worth changing and says so.",
+      "expectations": [
+        "Says there is nothing worth changing",
+        "Does not add an interface, a class, options or a comment"
+      ]
+    }
+  ]
+}

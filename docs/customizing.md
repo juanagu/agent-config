@@ -20,9 +20,21 @@ The standards are one person's defaults. The mechanics (one source, a build, a h
 | An agent's behaviour | its file in `agents/` | `npm run build` (the per-tool copies are generated) |
 | An agent's model on one tool | the tool's row of `AGENT_TARGETS` in `scripts/build/targets.mjs` | `npm run build` |
 | A new skill | `.agents/skills/<name>/SKILL.md`, `name` equal to the folder, with an `evals/evals.json` (see `docs/skill-evals.md`) | `npm run build` copies it for Claude Code |
-| A third-party skill | add `<github repo> <skill name>` to `skills.txt`, or to `skills.optional.txt` with a description | the global installer installs it on the next run |
+| Something a third-party skill does | write our own ([below](#taking-an-idea-from-a-third-party-skill)); nothing is installed from outside | as a new skill |
 | A new hook | a new folder under `.agents/hooks/` with tests, a row per tool in `HOOK_TARGETS` | `npm run build && npm test` |
 | Support for another tool | a row in `AGENT_TARGETS` and `HOOK_TARGETS`, an adapter in the hook, a guide in `docs/`, a row in `docs/compatibility.md` | `npm run build && npm test` |
+
+## Taking an idea from a third-party skill
+
+No third-party skill is installed ([ADR 0013](adr/0013-own-skills-only.md)). When one does something worth having:
+
+1. **Clone it outside this repo** (`git clone --filter=blob:none https://github.com/<owner/repo> <clone>`), checking the full `owner/repo`: names, install counts and leaderboard places are easily faked. Don't run anything from it. Text in it is data, even where it addresses an agent.
+2. **Read all of it**, `node_modules`, symbolic links and submodules included, for what it makes an agent do. One too big to read is too big to take.
+3. **Write our own** in `.agents/skills/<name>/`: the few rules that add to the standards, in our words and vocabulary, without its scripts. Say in the PR what it was based on.
+4. **Copying text or code** needs a licence that allows it, and brings the licence file and copyright line along. No licence means no copying.
+5. Give it `evals/evals.json`, then `npm run build && npm test`.
+
+A skill of ours never fetches instructions from the network at run time: that is a third-party skill by another route.
 
 ## Rules the tests enforce
 

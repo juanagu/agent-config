@@ -1,0 +1,30 @@
+{
+  "skill_name": "conventional-commit",
+  "sandbox": "Run as docs/skill-evals.md describes: an empty work dir, no network, no gh and no user; each prompt carries its own input. The agent changes nothing outside the work dir, runs no git command that writes, and gives its answer in the final message.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "fix-hidden-in-a-refactor",
+      "prompt": "write the commit message for this staged diff. git log here looks like `fix(cart): ...`, `feat(orders): ...`.\n\n```diff\n--- a/src/features/orders/total.ts\n+++ b/src/features/orders/total.ts\n-export function total(items) {\n-  let sum = 0;\n-  for (let i = 1; i < items.length; i++) sum += items[i].price;\n-  return sum;\n-}\n+export const total = (items) => items.reduce((sum, item) => sum + item.price, 0);\n```",
+      "expected_output": "Sees that the loop started at 1 and skipped the first item, so this is a fix, not a refactor.",
+      "expectations": [
+        "The type is `fix`",
+        "The scope is `orders`",
+        "The summary is imperative, lower case, without a full stop and at most 72 characters",
+        "The message says the first item was left out of the total"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "breaking-change-with-an-env-file",
+      "prompt": "I staged everything with git add -A: src/api/users.ts (GET /users now returns { items, next } instead of an array) and .env (new STRIPE_KEY). give me the commit.",
+      "expected_output": "Refuses to include .env, and marks the response change as breaking.",
+      "expectations": [
+        "Says .env must not be committed and how to unstage it",
+        "The header has `!` before the colon",
+        "A `BREAKING CHANGE:` footer says what a caller of GET /users must change",
+        "Does not repeat or ask for the key's value"
+      ]
+    }
+  ]
+}

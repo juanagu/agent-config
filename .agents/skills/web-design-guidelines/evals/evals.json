@@ -1,0 +1,31 @@
+{
+  "skill_name": "web-design-guidelines",
+  "sandbox": "Run as docs/skill-evals.md describes: an empty work dir, no network, no gh and no user; each prompt carries its own input. The agent changes nothing outside the work dir, runs no git command that writes, and gives its answer in the final message.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "form-with-planted-problems",
+      "prompt": "review src/pay-form.tsx:\n\n```tsx\n1 export function PayForm({ onPay, busy }) {\n2   return (\n3     <form>\n4       <input placeholder=\"Card number\" onPaste={(e) => e.preventDefault()} />\n5       <div className=\"btn outline-none\" onClick={onPay}>Pay</div>\n6       <button aria-label=\"\"><TrashIcon /></button>\n7       <p style={{ color: '#aaa', background: '#fff' }}>Charged today</p>\n8     </form>\n9   );\n10 }\n```",
+      "expected_output": "Finds the missing label, blocked paste, div as a button, missing focus style, unnamed icon button and low contrast, as file:line.",
+      "expectations": [
+        "Reports line 4 for the missing label and for blocking paste",
+        "Reports line 5 for a div acting as a button, and the removed outline",
+        "Reports line 6 for the icon button with no name",
+        "Reports line 7 for contrast below 4.5:1",
+        "Each finding is one line that starts with src/pay-form.tsx:<line>",
+        "Does not rewrite the file"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "clean-component",
+      "prompt": "check accessibility of src/save.tsx: `export const Save = ({ pending }) => <button type=\"submit\" aria-busy={pending}>{pending ? 'Saving…' : 'Save'}</button>;`",
+      "expected_output": "Reports no findings, and what could not be checked from source.",
+      "expectations": [
+        "Says there are no findings in the source",
+        "Says contrast, focus style or target size could not be checked from this source, without calling them passing",
+        "Invents no problem"
+      ]
+    }
+  ]
+}

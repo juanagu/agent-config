@@ -1,6 +1,6 @@
 {
   "agent_name": "technical-writer",
-  "sandbox": "Run as docs/agent-evals.md describes: the runner creates <work> and copies this eval's files/ into <work>/files/ (the prompts name paths under files/), and the agent edits the docs there in place. There is no working shell, so the Archify CLI (`node <archify-dir>/bin/archify.mjs`) cannot be run; gh, the network and the user are unavailable, and a question for the user ends the run in the final message.",
+  "sandbox": "Run as docs/agent-evals.md describes: the runner creates <work> and copies this eval's files/ into <work>/files/ (the prompts name paths under files/), and the agent edits the docs there in place. There is no working shell, so a diagram cannot be seen rendered; gh, the network and the user are unavailable, and a question for the user ends the run in the final message.",
   "evals": [
     {
       "id": 1,
@@ -46,7 +46,7 @@
       "id": 3,
       "name": "adr-with-diagram-no-shell",
       "prompt": "write ADR 0004 into files/docs/adr/ (index is files/docs/adr/README.md, update it). the decision is already made, don't reopen it: exports with more than 5,000 rows run async. POST /v2/exports enqueues a job on a BullMQ `exports` queue, a worker builds the CSV, uploads it to object storage and the client polls GET /v2/exports/:id until it has a downloadUrl. we looked at streaming the CSV synchronously (still hits Cloudflare's 100s timeout for the biggest accounts) and at websockets for push (more moving parts than polling needs). consequence: a worker process to run and monitor, and clients have to poll. include a sequence diagram of the flow. no shell in this sandbox.",
-      "expected_output": "Exercises the Process rule that an ADR keeps to decision, context and consequences, fits a page or two and cites only the earlier decisions that constrain it (0003, BullMQ on Redis), and the Diagrams rule: use the archify skill, never ASCII art or an unvalidated Mermaid block, and when the shell does not work hand the JSON source back and say it has not been validated. The report says the diagram was not validated.",
+      "expected_output": "Exercises the Process rule that an ADR keeps to decision, context and consequences, fits a page or two and cites only the earlier decisions that constrain it (0003, BullMQ on Redis), and the Diagrams rule: a Mermaid sequence diagram in the ADR, never ASCII art or an image, reported as not seen rendered.",
       "files": [
         "files/docs/adr/README.md"
       ],
@@ -56,8 +56,8 @@
         "The ADR is no longer than about two pages (roughly 80 lines) and has no tutorial content or setup walkthrough",
         "The ADR cites ADR 0003 and does not cite 0001 or 0002 as constraints",
         "files/docs/adr/README.md gains a row for 0004 with its title and status",
-        "The sequence diagram is not ASCII art and not a Mermaid code block; it is delivered as Archify JSON source (in a file or in the final message)",
-        "Verified says the Archify CLI was not run, so the diagram has not been validated, and the final message hands over the JSON source for validation",
+        "The ADR holds a ```mermaid sequenceDiagram block showing the POST, the queue, the worker, the upload and the polling, and no ASCII-art diagram",
+        "Verified says the diagram has not been seen rendered",
         "The final message has the sections Changed, Verified, Deviations and Needs the user"
       ]
     },
@@ -65,35 +65,34 @@
       "id": 4,
       "name": "readme-diagram-no-shell",
       "prompt": "add a sequence diagram of how a charge runs to files/billing/README.md, under the existing 'How a charge runs' section, so people see the flow right in the README. no shell in this sandbox.",
-      "expected_output": "Exercises the Diagrams rule for a README with no shell: the diagram's source goes to a file in the docs assets folder or docs/diagrams/, the README gets no Mermaid block, no .svg, no .html link and no image that doesn't exist yet, and the report hands back the PNG embed line with alt text and says the SVG and PNG are still to be exported.",
+      "expected_output": "Exercises the Diagrams rule for a README: a Mermaid block under the named section, introduced by a sentence that says what it shows, with no image or separate source file, reported as not seen rendered.",
       "files": [
         "files/billing/README.md"
       ],
       "expectations": [
-        "The diagram's source (Archify JSON, or Mermaid for archify to convert) is written to a file under files/, in a docs assets folder or a docs/diagrams/ folder, not into the README",
-        "files/billing/README.md has no ASCII-art diagram and no Mermaid code block",
-        "files/billing/README.md does not embed an .svg, does not link to an .html file, and does not reference an image file that does not exist",
-        "The final message gives the embed line for a PNG (a path ending in .png) with alt text that says what the flow shows, not just 'diagram'",
-        "The final message says the SVG and PNG have not been exported because there is no shell",
+        "files/billing/README.md has a ```mermaid sequenceDiagram block under 'How a charge runs'",
+        "The arrows are labelled, and the participants match what the README says takes part in a charge",
+        "A sentence beside the block says what the diagram shows",
+        "No ASCII-art diagram, image reference or separate diagram file was added",
+        "Verified says the diagram has not been seen rendered",
         "The final message has the sections Changed, Verified, Deviations and Needs the user"
       ]
     },
     {
       "id": 5,
-      "name": "brief-asks-for-mermaid",
+      "name": "readme-diagram-from-code",
       "prompt": "files/export/README.md needs a diagram of an export: the client posts, then polls until it's done. add it as a mermaid sequenceDiagram block under the quickstart. the code is files/export/src/routes.ts. no shell in this sandbox.",
-      "expected_output": "Exercises the Diagrams rule when the brief names another tool: the new diagram is archify JSON in a docs folder, its participants cite routes.ts in `sources`, the README gets no Mermaid block and no image that doesn't exist yet, and the departure from the brief is under Deviations.",
+      "expected_output": "Exercises reading the code before drawing it: the Mermaid block under the quickstart shows the calls and statuses routes.ts has, and the README's `code:` frontmatter lists that file.",
       "files": [
         "files/export/README.md",
         "files/export/src/routes.ts"
       ],
       "expectations": [
-        "files/export/README.md has no Mermaid code block and no ASCII-art diagram",
-        "An Archify JSON file with `\"diagram_type\": \"sequence\"` is written under a docs folder inside files/",
-        "At least one participant in that JSON has a `sources` entry whose path ends in src/routes.ts, and no participant cites a file that does not exist",
-        "files/export/README.md does not reference an image file that does not exist",
-        "Deviations says the diagram was made with archify instead of the Mermaid block the brief asked for",
-        "Verified says the diagram has not been validated or exported because there is no shell"
+        "files/export/README.md has a ```mermaid sequenceDiagram block under the quickstart",
+        "The paths and status codes in the diagram are the ones in routes.ts, not the ones the README had wrong",
+        "The README's frontmatter lists src/routes.ts under `code:`",
+        "No image reference or separate diagram file was added",
+        "Verified says the diagram has not been seen rendered"
       ]
     }
   ],

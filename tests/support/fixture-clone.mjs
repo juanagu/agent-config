@@ -41,7 +41,7 @@ export function makeFixtureClone(t, { skip = [] } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "agent-config-clone-")));
   t.after(() => rmSafely(dir));
   cpSync(join(repoDir, "scripts"), join(dir, "scripts"), { recursive: true });
-  for (const name of ["package.json", "skills.txt", "skills.optional.txt"]) cpSync(join(repoDir, name), join(dir, name));
+  cpSync(join(repoDir, "package.json"), join(dir, "package.json"));
   for (const [path, content] of Object.entries(FIXTURE_FILES)) {
     if (skip.some((prefix) => path.startsWith(prefix))) continue;
     mkdirSync(dirname(join(dir, path)), { recursive: true });

@@ -9,9 +9,9 @@ Installs agent-config for Claude Code, Cursor, GitHub Copilot and Antigravity CL
 Modes (--global is the default):
   --global              link this clone into each tool's user folders, register the
                         git-guard hook there, add Claude Code's attribution keys you
-                        have not set (no co-author credit in commits or PRs), install
-                        the third-party skills, and warn when git's global user.email
-                        is unset or a machine default (it prints the fix, never runs it)
+                        have not set (no co-author credit in commits or PRs), and
+                        warn when git's global user.email is unset or a machine
+                        default (it prints the fix, never runs it)
   --project [dir]       copy the drop-in files (AGENTS.md, .agents/, and each tool's
                         folder) into a project; default: the current directory
 
@@ -29,7 +29,6 @@ Options:
   --yes                 accept every optional piece that can work, this run only
   --no-optional         the core setup only, this run only, no questions
   --ask                 ask again about pieces answered on an earlier run
-  --skip-skills         do not run npx for the third-party skills
   --rtk, --no-rtk       decide the rtk hook (Claude Code) without asking
   --codegraph, --no-codegraph
                         decide the CodeGraph allow rule (Claude Code) without asking
@@ -57,7 +56,6 @@ const BOOLEAN_FLAGS = {
   "--yes": "yes",
   "--no-optional": "noOptional",
   "--ask": "ask",
-  "--skip-skills": "skipSkills",
   "--help": "help",
   "-h": "help",
 };
@@ -78,7 +76,7 @@ function optionalValue(args, i) {
 
 // npx may or may not swallow the `--` separator, so it is dropped wherever it appears.
 export function parseArgs(argv) {
-  const flags = { global: false, project: null, tools: [], force: false, home: null, update: false, yes: false, noOptional: false, ask: false, skipSkills: false, rtk: null, codegraph: null, context7: null, auditNudge: null, diskNudge: null, modeNudge: null, mode: null, help: false };
+  const flags = { global: false, project: null, tools: [], force: false, home: null, update: false, yes: false, noOptional: false, ask: false, rtk: null, codegraph: null, context7: null, auditNudge: null, diskNudge: null, modeNudge: null, mode: null, help: false };
   const args = argv.filter((arg) => arg !== "--");
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];

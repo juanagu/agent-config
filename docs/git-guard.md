@@ -13,6 +13,7 @@ The exact forms are the header comment of `.agents/hooks/git-guard/git-guard.mjs
 - **Switching branches in a protected checkout**: `switch`, `checkout`, `gh pr checkout`, `gh co`, `git stash branch`, and a stash push, save, pop or apply there, because each rewrites the served working tree. The block message gives the worktree recipe instead.
 - **A declared CLI aimed at a protected environment**: see [Protected environments](#protected-environments).
 - **A production D1 database's remote**: `wrangler d1 …` on a database listed under `protectedDatabases`, a listed production-only package script, and a Cloudflare MCP call that mentions such a database: see [Protected databases](#protected-databases).
+- **Installing or updating a third-party skill**: `npx skills add` or `update` behind any package runner, `add-skill`, and `gh skill install` or `update` (`skill-installs.mjs`; [ADR 0013](adr/0013-own-skills-only.md)). Listing and removing skills runs.
 - **Unsafe stash forms anywhere**: an entry without a message, a `pop`/`apply`/`drop`/`branch` without a stash reference, `clear`. The stash stack is shared across worktrees and sessions, so only a tagged entry applied by hash is safe.
 
 A `git` or `gh` call is found wherever ordinary shell syntax puts it (`commands.mjs`, `programs.mjs`, tests in `ordinary-syntax.test.mjs`):

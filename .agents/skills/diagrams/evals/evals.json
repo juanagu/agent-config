@@ -1,0 +1,30 @@
+{
+  "skill_name": "diagrams",
+  "sandbox": "Run as docs/skill-evals.md describes: an empty work dir, no network, no gh and no user; each prompt carries its own input. The agent changes nothing outside the work dir, runs no git command that writes, and gives its answer in the final message.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "sequence-from-code",
+      "prompt": "add a diagram of checkout to docs/checkout.md. code, src/checkout.ts: web calls POST /checkout; the api charges the card through Stripe; on success it puts `order.paid` on the queue and returns 201; if Stripe declines it returns 402.",
+      "expected_output": "A Mermaid sequence diagram with the main path and the decline, tied to the code.",
+      "expectations": [
+        "Output is a ```mermaid sequenceDiagram block",
+        "Shows web, api, Stripe and the queue with labelled messages",
+        "Shows the declined card as an alternative ending in 402",
+        "The doc's `code:` frontmatter or a Source line names src/checkout.ts",
+        "Says the diagram has not been seen rendered"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "two-questions-one-diagram",
+      "prompt": "one diagram please: the tables we have (users, orders, order_items) and also the states an order goes through (draft, paid, shipped, cancelled).",
+      "expected_output": "Two diagrams, because they answer two questions.",
+      "expectations": [
+        "Gives an erDiagram for the tables and a stateDiagram-v2 for the order's states",
+        "Says why it is two diagrams",
+        "Transitions or relations that were not given are marked as assumptions"
+      ]
+    }
+  ]
+}

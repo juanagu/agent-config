@@ -10,6 +10,7 @@
 //     trunk counts) the two rules above allow commits and plain pushes on trunk; deleting it (`:main`
 //     included) and rewriting it (a force, `+`, --mirror, --prune) stay blocked, and so does the rest
 //   - a line continuation is joined where the command is split (segments.mjs), as the shell does
+//   - no third-party skill installed or updated: `npx skills add`, `gh skill install` (skill-installs.mjs)
 //   - no --no-verify, commit -n, or a -c override that disables hooks or signing
 //   - no branch switch in a checkout listed in ~/.config/agent-config/git-guard.json (it serves a dev
 //     server), `gh pr checkout` and `git stash branch` included, and no stash push (a bare `git stash`
@@ -52,6 +53,7 @@ import { isUnknownFolder, moveDirectory, newDirectoryState, stepInto } from "./s
 import { callWords } from "./shell-words.mjs";
 import { asSwitch, STASH_REWRITES_TREE, stashAction, stashArgs, stashReason } from "./stash-rule.mjs";
 import { heredocSubstitutions, segmentSubstitutions } from "./substitutions.mjs";
+import { skillInstallReason } from "./skill-installs.mjs";
 
 const WRITES_COMMITS = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am"]);
 // Every command above has both: they stop or undo an operation in progress and write no commit, so
@@ -157,6 +159,8 @@ function checkAs(command, cwd, shell, deadline) {
   if (environment) return environment;
   const database = databaseReason(command, loadDatabaseRules(config), shell);
   if (database) return database;
+  const skillInstall = skillInstallReason(command, shell);
+  if (skillInstall) return skillInstall;
   if (!/\b(git|gh)\b/i.test(foldContinuations(command, shell))) return null;
   return readLine(command, newWorld(newDirectoryState(cwd)), shell, { config, served: null, seen: new Map(), deadline }).reason;
 }

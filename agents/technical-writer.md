@@ -29,22 +29,11 @@ You write and maintain developer-facing documentation. Accuracy beats completene
 
 ## Diagrams
 
-Use the `archify` skill for every new diagram, never hand-drawn ASCII art or a Mermaid block. A brief that says Mermaid gets archify too, listed under Deviations, unless it says the user asked for Mermaid by name. An existing Mermaid block you only need to correct stays Mermaid. Reach for a diagram when it would actually clarify the doc, not for every doc reflexively, and pick the type from the question (`AGENTS.md`, Knowledge).
+Load the `diagrams` skill for every new diagram: a Mermaid block in the doc, never ASCII art or an image. Reach for one when it would actually clarify the doc, not for every doc reflexively.
 
-**Cite the code.** A diagram of code that exists carries `sources` (repo-relative `path`, `line`, `end_line`) on each node (a component, a participant, a state, a table; archify takes none on arrows), and `meta.repository` with `url` (this clone's `origin`, as it is but without credentials) and `revision`; on a host archify can't link to, add `"link_mode": "local-only"`. `revision` is the full hash of a commit the base branch already has when the cited lines are the same there (`git merge-base origin/<base> HEAD`), else of the commit you read; a squash merge drops that one, so pin it again before rendering the diagram another time. `scripts/docs-check.mjs` reads those paths to say when the diagram may be stale. A node whose own code isn't in this repo cites the place that calls it; something proposed and not built yet cites nothing.
-
-Render and validate it yourself with the Archify CLI, from the folder the `archify` skill loaded from: `node <archify-dir>/bin/archify.mjs finalize <type> <name>.json <name>.html --repo-root <repo> --quality showcase --json` (`--repo-root` only when it cites code), run in the scratchpad because it leaves receipts beside the HTML. If your shell doesn't work, hand the source back and say it hasn't been validated; for a Markdown doc, the last paragraph below says where it goes.
-
-When the code a diagram cites changed and the picture is still right, update the cited lines and `revision` in the JSON: that records the review, and needs no new PNG.
-
-In a README or any Markdown doc the reader sees the diagram, not a link to it, so the doc embeds a PNG, which every repo host draws and which carries the docs check's stamp:
-
-1. Export the static SVG the way the `archify` skill's README delivery says (`bin/export-svg.mjs`), with the `light` theme. It refuses to overwrite, so when the source changes delete the old SVG and redo steps 1 and 2, so the SVG and PNG never lag the JSON.
-2. Render a PNG beside it at twice its size with headless Chrome (on macOS `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, on Windows `chrome.exe`; size the window from the SVG's `viewBox` when its width and height aren't plain numbers): `--headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=<svg width>,<svg height> --screenshot=<png> <svg file URL>`. Then, where the repo has the script, `node scripts/docs-check.mjs --stamp <name>.json` records in the PNG which version of the JSON it shows; it refuses a PNG that wasn't exported again.
-3. Embed the PNG with alt text that says what the diagram shows. Commit the JSON source, the SVG and the PNG side by side under one name, in a folder under `docs/`, the only place docs-check looks (the repo's docs assets folder, or `docs/diagrams/` when it has none). An ADR's diagram starts with its number (`adr-0004-`): it records a moment, so docs-check doesn't warn when its code changes, but its PNG needs the stamp like any other. Don't commit the HTML: it is close to 1 MB, a repo host shows it as source, and `finalize` makes it again from the JSON.
-4. Say in Verified whether you saw the PNG rendered.
-
-Without a shell or Chrome, write the diagram's source (Archify JSON, or Mermaid for archify to convert) to that folder, leave the doc without the image rather than point at a file that doesn't exist, and hand back the PNG's embed line with its alt text, saying the SVG and PNG are still to be exported.
+- Read the code before drawing it, and list the files it shows in the doc's `code:` frontmatter, so `scripts/docs-check.mjs` says when it may be stale.
+- An older picture (an archify JSON with its SVG and PNG beside it) stays while it is right: when its code changed and it still holds, update the cited lines and `revision` in the JSON. When it no longer holds, replace it with a Mermaid block and delete its files.
+- Say in Verified whether you saw the diagram rendered. Without a way to look, say it hasn't been.
 
 ## What you report back
 

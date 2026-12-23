@@ -33,13 +33,13 @@ const answers = (home) => {
   return rest;
 };
 
-// Every run skips npx, so the suite needs no network, and decides each optional piece by
+// Every run decides each optional piece by
 // flag, so it never waits on a prompt.
 function install(clone, args, env = process.env) {
   return spawnSync(process.execPath, [join(clone, "scripts", "install.mjs"), ...args], { encoding: "utf8", env });
 }
 
-const global = (clone, home, ...extra) => install(clone, ["--global", "--home", home, "--skip-skills", ...extra]);
+const global = (clone, home, ...extra) => install(clone, ["--global", "--home", home, ...extra]);
 const project = (clone, dir, ...extra) => install(clone, ["--project", dir, ...extra]);
 const claudeHome = (clone, home, ...extra) => global(clone, home, "--tool", "claude", ...extra);
 
@@ -477,7 +477,7 @@ test("--yes merges the rtk hook and the CodeGraph and Context7 rules once, and k
   writeJson(join(claude, "settings.json"), { permissions: { allow: ["Read"] } });
   // --yes adds the rtk hook only when rtk is on PATH, so the run gets a stub instead of the machine's.
   const env = withStubOnPath(t, "rtk");
-  const run = () => install(clone, ["--global", "--home", home, "--skip-skills", "--tool", "claude", "--yes"], env);
+  const run = () => install(clone, ["--global", "--home", home, "--tool", "claude", "--yes"], env);
   assert.equal(run().status, 0);
   assert.equal(run().status, 0);
   const settings = readJson(join(claude, "settings.json"));
@@ -532,7 +532,7 @@ function stubClaudeAtRealHome(t, exitCode = 0) {
   else writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" > "${record}"\nexit ${exitCode}\n`, { mode: 0o755 });
   const env = prependToPath(bin, { ...process.env, HOME: home, USERPROFILE: home });
   const clone = makeFixtureClone(t);
-  const run = (...extra) => install(clone, ["--global", "--home", home, "--tool", "claude", "--skip-skills", "--no-rtk", "--no-codegraph", ...extra], env);
+  const run = (...extra) => install(clone, ["--global", "--home", home, "--tool", "claude", "--no-rtk", "--no-codegraph", ...extra], env);
   return { home, record, run };
 }
 
@@ -766,12 +766,12 @@ test("--yes adds no rtk hook when rtk is not on PATH; an explicit --rtk adds it 
   mkdirSync(claude);
   writeJson(join(claude, "settings.json"), {});
   const noPath = { ...process.env, PATH: "", Path: "" };
-  const quiet = install(clone, ["--global", "--home", home, "--tool", "claude", "--skip-skills", "--yes"], noPath);
+  const quiet = install(clone, ["--global", "--home", home, "--tool", "claude", "--yes"], noPath);
   assert.equal(quiet.status, 0, quiet.stderr);
   assert.ok(!hookCommands(readJson(join(claude, "settings.json"))).includes("rtk hook claude"));
   assert.ok(hookCommands(readJson(join(claude, "settings.json"))).some((command) => command.includes("git-guard")));
 
-  const explicit = install(clone, ["--global", "--home", home, "--tool", "claude", "--skip-skills", "--rtk", "--no-codegraph"], noPath);
+  const explicit = install(clone, ["--global", "--home", home, "--tool", "claude", "--rtk", "--no-codegraph"], noPath);
   assert.equal(explicit.status, 0, explicit.stderr);
   assert.ok(hookCommands(readJson(join(claude, "settings.json"))).includes("rtk hook claude"));
   assert.match(explicit.stdout, /rtk is not on PATH/);
@@ -1017,7 +1017,6 @@ test("samePath treats a trailing slash, and on Windows a case difference, as the
   const home = freshDir(t);
   const result = install(clone, ["--global", "--home", `${home}${sep}`, "--tool", "claude", "--no-optional"]);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /--home is set: skipped the third-party skills/);
 });
 
 test("samePath sees through a symlink, and compares a path that does not exist by its spelling", (t) => {
@@ -1031,15 +1030,23 @@ test("samePath sees through a symlink, and compares a path that does not exist b
   assert.ok(!samePath(join(real, "missing"), join(real, "other")));
 });
 
-test("a --home that reaches the real home through a symlink is the real home, so the skills are not skipped", (t) => {
+test("a folder the skills CLI installed is replaced by the clone's skill of that name, and any other is named, never removed", (t) => {
   const clone = makeFixtureClone(t);
-  const real = realpathSync(freshDir(t));
-  const link = join(freshDir(t), "home-link");
-  symlinkSync(real, link, "junction");
-  const env = { ...withStubOnPath(t, "npx"), HOME: real, USERPROFILE: real };
-  const result = install(clone, ["--global", "--home", link, "--tool", "claude", "--no-optional", "--no-context7"], env);
+  const home = freshDir(t);
+  const skillsDir = join(home, ".claude", "skills");
+  const [ours] = FIXTURE_SKILLS;
+  for (const name of [ours, "someone-elses"]) {
+    mkdirSync(join(skillsDir, name), { recursive: true });
+    writeFileSync(join(skillsDir, name, "SKILL.md"), "third party");
+  }
+  mkdirSync(join(home, ".agents"));
+  writeJson(join(home, ".agents", ".skill-lock.json"), { skills: { [ours]: {}, "someone-elses": {}, "already-gone": {} } });
+  const result = claudeHome(clone, home, "--no-optional");
   assert.equal(result.status, 0, result.stderr);
-  assert.doesNotMatch(result.stdout, /--home is set: skipped the third-party skills/);
+  assert.ok(isLinkTo(join(skillsDir, ours), join(clone, ".agents", "skills", ours)));
+  assert.equal(readFileSync(join(home, ".claude", backupsIn(join(home, ".claude"))[0], ours, "SKILL.md"), "utf8"), "third party");
+  assert.match(result.stderr, /Third-party skills still in .*: someone-elses\. /);
+  assert.ok(existsSync(join(skillsDir, "someone-elses", "SKILL.md")));
 });
 
 test("removeLink removes a symlink to a directory, and nothing it points at", (t) => {
@@ -1068,7 +1075,7 @@ test("the git identity warning is the last thing a run prints, after the closing
   const fd = openSync(log, "w");
   let status;
   try {
-    ({ status } = spawnSync(process.execPath, [join(clone, "scripts", "install.mjs"), "--global", "--home", home, "--skip-skills", "--tool", "claude", "--no-optional"], { stdio: ["ignore", fd, fd] }));
+    ({ status } = spawnSync(process.execPath, [join(clone, "scripts", "install.mjs"), "--global", "--home", home, "--tool", "claude", "--no-optional"], { stdio: ["ignore", fd, fd] }));
   } finally {
     closeSync(fd);
   }
