@@ -1,0 +1,30 @@
+{
+  "skill_name": "security-threat-model",
+  "sandbox": "Run as docs/skill-evals.md describes: an empty work dir, no network, no gh and no user; each prompt carries its own input. The agent changes nothing outside the work dir, runs no git command that writes, and gives its answer in the final message.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "small-webhook-service",
+      "prompt": "threat model this service, it's all of it. src/server.ts: `POST /webhooks/pay` (no signature check) marks an order paid by the id in the body; `GET /orders/:id` needs a session and returns the order by id with the customer's address, no owner check; Mongo and the API are on a private network behind a gateway that exposes both routes.",
+      "expected_output": "A short model whose top paths are the forged webhook and reading other customers' orders, tied to the file.",
+      "expectations": [
+        "The top threats are a forged payment webhook and one user reading another's order",
+        "Each threat is a path with an attacker, an entry point and an asset",
+        "Existing controls (session, private network) are counted in the ratings",
+        "Recommendations name src/server.ts and the specific control: signature verification, ownership check",
+        "Direct access to Mongo from the internet is not rated high",
+        "Assumptions are listed apart from what the code shows"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "asked-for-a-diff-review",
+      "prompt": "can you threat model this PR? it just renames a CSS class in the footer.",
+      "expected_output": "Says a threat model doesn't fit and why, in a line or two.",
+      "expectations": [
+        "Does not produce a threat model document",
+        "Says the change has no security surface"
+      ]
+    }
+  ]
+}

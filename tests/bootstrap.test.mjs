@@ -52,7 +52,7 @@ test("the same repository is recognised across URL spellings", () => {
 });
 
 // The "upstream" is a fixture clone committed on the spot, so the test needs neither the real
-// repo's history nor the network, and skips npx and every question, so no terminal either.
+// repo's history nor the network, and skips every question, so no terminal either.
 test("bootstrap clones into --dir, installs there, updates on the second run, and refuses a dirty clone or another repo", (t) => {
   const upstream = makeFixtureClone(t);
   const git = (...args) => execFileSync("git", ["-C", upstream, ...args], { encoding: "utf8", env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
@@ -66,7 +66,7 @@ test("bootstrap clones into --dir, installs there, updates on the second run, an
   const clone = join(tmp, "clone");
   mkdirSync(clone); // an empty directory is as good as a missing one, as it is for git clone
   const home = join(tmp, "home");
-  const args = ["--repo", upstream, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"];
+  const args = ["--repo", upstream, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--no-optional"];
   const bootstrapWith = (...extra) => spawnSync(process.execPath, [bootstrap, ...extra], { encoding: "utf8", env: cleanGitEnv() });
 
   const first = bootstrapWith(...args);
@@ -80,20 +80,20 @@ test("bootstrap clones into --dir, installs there, updates on the second run, an
   assert.equal(second.status, 0, second.stderr);
   assert.match(second.stdout, /Updating/);
 
-  const other = bootstrapWith("--repo", "https://github.com/someone-else/other.git", "--dir", clone, "--global", "--home", home, "--skip-skills", "--no-optional");
+  const other = bootstrapWith("--repo", "https://github.com/someone-else/other.git", "--dir", clone, "--global", "--home", home, "--no-optional");
   assert.equal(other.status, 1);
   assert.match(other.stderr, /is a clone of/);
 
   const occupied = join(tmp, "occupied");
   mkdirSync(occupied);
   writeFileSync(join(occupied, "something.txt"), "x");
-  const refused = bootstrapWith("--repo", upstream, "--dir", occupied, "--global", "--home", home, "--skip-skills", "--no-optional");
+  const refused = bootstrapWith("--repo", upstream, "--dir", occupied, "--global", "--home", home, "--no-optional");
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /is not empty and is not a git clone/);
 
   const file = join(tmp, "notes.txt");
   writeFileSync(file, "x");
-  const notDir = bootstrapWith("--repo", upstream, "--dir", file, "--global", "--home", home, "--skip-skills", "--no-optional");
+  const notDir = bootstrapWith("--repo", upstream, "--dir", file, "--global", "--home", home, "--no-optional");
   assert.equal(notDir.status, 1);
   assert.match(notDir.stderr, /is a file, not a directory/);
 
@@ -115,7 +115,7 @@ test("bootstrap updates a clone pinned to a tag by checking the tag out again, u
   const clone = join(tmp, "clone");
   const elsewhere = join(tmp, "elsewhere");
   execFileSync("git", ["init", "-q", elsewhere], { env: cleanGitEnv() });
-  const args = ["--repo", `${upstream}#v1`, "--dir", clone, "--", "--global", "--tool", "claude", "--home", join(tmp, "home"), "--skip-skills", "--no-optional"];
+  const args = ["--repo", `${upstream}#v1`, "--dir", clone, "--", "--global", "--tool", "claude", "--home", join(tmp, "home"), "--no-optional"];
   const bootstrapWith = () => spawnSync(process.execPath, [bootstrap, ...args], { encoding: "utf8", env: cleanGitEnv({ GIT_DIR: join(elsewhere, ".git") }) });
 
   const first = bootstrapWith();
@@ -142,7 +142,7 @@ test("bootstrap with --repo url#branch refuses to switch a clone on another bran
 
   const tmp = freshDir(t, "agent-config-branch-ref-");
   const clone = join(tmp, "clone");
-  const args = (repo) => ["--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", join(tmp, "home"), "--skip-skills", "--no-optional"];
+  const args = (repo) => ["--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", join(tmp, "home"), "--no-optional"];
   const bootstrapWith = (repo) => spawnSync(process.execPath, [bootstrap, ...args(repo)], { encoding: "utf8", env: cleanGitEnv() });
 
   const first = bootstrapWith(upstream);
@@ -163,7 +163,7 @@ test("a clone the bootstrapper pinned to a tag keeps that pin for a later instal
   const tmp = freshDir(t, "agent-config-saved-pin-");
   const clone = join(tmp, "clone");
   const home = join(tmp, "home");
-  const flags = ["--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"];
+  const flags = ["--global", "--tool", "claude", "--home", home, "--no-optional"];
   const env = cleanGitEnv();
   delete env.AGENT_CONFIG_REF;
   const first = spawnSync(process.execPath, [bootstrap, "--repo", `${upstream}#v1`, "--dir", clone, "--", ...flags], { encoding: "utf8", env });
@@ -185,7 +185,7 @@ test("a ref published after the clone was made is fetched before it is judged; o
 
   const tmp = freshDir(t, "agent-config-new-ref-");
   const clone = join(tmp, "clone");
-  const args = (repo) => ["--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", join(tmp, "home"), "--skip-skills", "--no-optional"];
+  const args = (repo) => ["--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", join(tmp, "home"), "--no-optional"];
   const bootstrapWith = (repo) => spawnSync(process.execPath, [bootstrap, ...args(repo)], { encoding: "utf8", env: cleanGitEnv() });
   assert.equal(bootstrapWith(upstream).status, 0);
 
@@ -211,7 +211,7 @@ test("the saved pin is per clone, cleared by --repo without a ref, and package.j
   const home = join(tmp, "home");
   const env = cleanGitEnv();
   delete env.AGENT_CONFIG_REF;
-  const bootstrapInto = (clone, repo) => spawnSync(process.execPath, [bootstrap, "--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env });
+  const bootstrapInto = (clone, repo) => spawnSync(process.execPath, [bootstrap, "--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--no-optional"], { encoding: "utf8", env });
   const file = join(home, ".config", "agent-config", "config-install.json");
   const [a, b] = [join(tmp, "a"), join(tmp, "b")];
 
@@ -248,7 +248,7 @@ test("a clone moved onto a branch drops its saved pin on a plain run, with no re
   delete env.AGENT_CONFIG_REF;
   const file = join(home, ".config", "agent-config", "config-install.json");
   const clone = join(tmp, "a");
-  const bootstrapPlain = (repo) => spawnSync(process.execPath, [bootstrap, "--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env: { ...env, AGENT_CONFIG_DIR: "" } });
+  const bootstrapPlain = (repo) => spawnSync(process.execPath, [bootstrap, "--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--no-optional"], { encoding: "utf8", env: { ...env, AGENT_CONFIG_DIR: "" } });
 
   assert.equal(bootstrapPlain(`${upstream}#v1`).status, 0);
   assert.equal(savedPinnedRef(file, clone), "v1");
@@ -261,7 +261,7 @@ test("a clone moved onto a branch drops its saved pin on a plain run, with no re
   assert.equal(bootstrapPlain(`${upstream}#v1`).status, 0, "back on the tag, pinned again");
   assert.equal(savedPinnedRef(file, clone), "v1");
   rmSync(clone, { recursive: true, force: true });
-  assert.equal(spawnSync(process.execPath, [bootstrap, "--repo", upstream, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env }).status, 0);
+  assert.equal(spawnSync(process.execPath, [bootstrap, "--repo", upstream, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--no-optional"], { encoding: "utf8", env }).status, 0);
   assert.equal(savedPinnedRef(file, clone), null, "a fresh clone at the path starts with no pin");
 });
 
@@ -287,7 +287,7 @@ test("a clone on another branch than its package.json pins is refused, naming wh
   const home = join(tmp, "home");
   const env = cleanGitEnv();
   delete env.AGENT_CONFIG_REF;
-  const bootstrapInto = (clone, repo) => spawnSync(process.execPath, [bootstrap, "--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env: { ...env, AGENT_CONFIG_DIR: "" } });
+  const bootstrapInto = (clone, repo) => spawnSync(process.execPath, [bootstrap, "--repo", repo, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--no-optional"], { encoding: "utf8", env: { ...env, AGENT_CONFIG_DIR: "" } });
 
   const saved = join(tmp, "saved");
   assert.equal(bootstrapInto(saved, `${upstream}#v1`).status, 0);
@@ -341,7 +341,7 @@ test("an AGENT_CONFIG_REF inherited from the shell is ignored: nothing is refuse
   const home = join(tmp, "home");
   const env = { ...cleanGitEnv(), AGENT_CONFIG_DIR: "" };
   delete env.AGENT_CONFIG_REF;
-  const bootstrapInto = (clone, extraEnv) => spawnSync(process.execPath, [bootstrap, "--repo", upstream, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"], { encoding: "utf8", env: { ...env, ...extraEnv } });
+  const bootstrapInto = (clone, extraEnv) => spawnSync(process.execPath, [bootstrap, "--repo", upstream, "--dir", clone, "--", "--global", "--tool", "claude", "--home", home, "--no-optional"], { encoding: "utf8", env: { ...env, ...extraEnv } });
 
   const pkg = JSON.parse(readFileSync(join(upstream, "package.json"), "utf8"));
   writeFileSync(join(upstream, "package.json"), JSON.stringify({ ...pkg, repository: "github:owner/agent-config#main" }));
@@ -371,7 +371,7 @@ test("a direct install.mjs --update ignores an inherited AGENT_CONFIG_REF: a clo
   const tmp = freshDir(t, "agent-config-env-update-");
   const home = join(tmp, "home");
   const clone = join(tmp, "clone");
-  const flags = ["--global", "--tool", "claude", "--home", home, "--skip-skills", "--no-optional"];
+  const flags = ["--global", "--tool", "claude", "--home", home, "--no-optional"];
   const env = { ...cleanGitEnv(), AGENT_CONFIG_DIR: "" };
   delete env.AGENT_CONFIG_REF;
   const first = spawnSync(process.execPath, [bootstrap, "--repo", `${upstream}#v1`, "--dir", clone, "--", ...flags], { encoding: "utf8", env });

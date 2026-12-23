@@ -1,16 +1,15 @@
 #!/usr/bin/env node
 // Installs agent-config two ways. --global: the tools' user folders link into this clone
-// (one copy of the config, edited in place) and the third-party skills are installed.
+// (one copy of the config, edited in place).
 // --project: the drop-in files are copied into a project for its whole team. Re-running
 // either is safe; `node scripts/install.mjs --help` lists the options.
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, parseArgs } from "./install/args.mjs";
 import { scrubGitLocalEnv } from "./install/git-env.mjs";
 import { resolvePinnedRef } from "./install/bootstrap.mjs";
-import { gitPull, hasCommand, offDefaultBranchWarning, runNode } from "./install/env.mjs";
+import { gitPull, offDefaultBranchWarning, runNode } from "./install/env.mjs";
 import { checkGitIdentity } from "./install/git-identity.mjs";
 import { installGlobal } from "./install/global.mjs";
 import { modeHome } from "../.agents/hooks/mode.mjs";
@@ -18,8 +17,8 @@ import { setMachineMode } from "./install/mode.mjs";
 import { answersFile, createPrompter } from "./install/prompts.mjs";
 import { installProject } from "./install/project.mjs";
 import { isRealHome } from "./install/paths.mjs";
-import { installSkill, linkInstalledSkills, readSkillList } from "./install/skills.mjs";
-import { globalTargets } from "./install/targets.mjs";
+import { skillLocks, thirdPartySkills } from "./install/skills.mjs";
+import { globalTargets, TOOLS } from "./install/targets.mjs";
 
 const self = fileURLToPath(import.meta.url);
 const repoDir = dirname(dirname(self));
@@ -48,53 +47,32 @@ function updateThenRerun(flags) {
 async function installEverywhere(flags) {
   const home = flags.home ?? homedir();
   const prompter = createPrompter({ file: answersFile(home), ...flags });
-  const installed = {};
   // Saved after every tool: an interrupted run keeps the answers and the hashes of what it wrote.
   for (const tool of flags.tools) {
-    installed[tool] = await installGlobal(tool, repoDir, home, prompter, flags);
+    await installGlobal(tool, repoDir, home, prompter, flags);
     prompter.save();
   }
   // The file the guard and the mode nudge read, which an override of their home moves.
   await setMachineMode(flags.home ?? modeHome(), flags);
-  const failed = flags.skipSkills ? [] : await installSkills(prompter, home, installed);
   const identityWarning = checkGitIdentity(home);
   prompter.save();
   // Last, whatever the outcome: a warning printed earlier is easily lost above the installer's output.
-  const warnings = [identityWarning, offDefaultBranchWarning(repoDir, pinnedRef(home))].filter(Boolean);
-  if (failed.length) {
-    console.error(`Failed to install: ${failed.join(", ")}`);
-    for (const warning of warnings) console.warn(warning);
-    return 1;
-  }
+  const warnings = [identityWarning, warnAboutThirdPartySkills(home), offDefaultBranchWarning(repoDir, pinnedRef(home))].filter(Boolean);
   console.log("Start a new session in each tool to pick up the config.");
   for (const warning of warnings) console.warn(warning);
   return 0;
 }
 
-// `npx skills` installs into the real ~/.claude/skills; every other tool links to what landed
-// there. An optional skill already in place is reinstalled without asking, like the ones in
-// skills.txt, so a run after --yes does not ask about what it installed.
-async function installSkills(prompter, home, installed) {
-  if (!hasCommand("npx")) {
-    console.log("npx not found: skipped the skills in skills.txt. Install npm and re-run.");
-    return [];
-  }
-  if (!isRealHome(home)) {
-    console.log("--home is set: skipped the third-party skills, which npx installs under the real home directory.");
-    return [];
-  }
-  const claudeSkills = globalTargets("claude", home).skillsDir;
-  const wanted = readSkillList(join(repoDir, "skills.txt"));
-  for (const skill of readSkillList(join(repoDir, "skills.optional.txt"))) {
-    const present = existsSync(join(claudeSkills, skill.name));
-    if (present || (await prompter.confirm(`skill:${skill.name}`, `Install the ${skill.name} skill (${skill.description})?`, false))) wanted.push(skill);
-  }
-  const failed = wanted.filter((skill) => !installSkill(skill)).map((skill) => skill.name);
-  const names = wanted.map((skill) => skill.name);
-  for (const [tool, { linker, skillsDir }] of Object.entries(installed)) {
-    if (tool !== "claude") linkInstalledSkills(linker, names, claudeSkills, skillsDir);
-  }
-  return failed;
+// Every tool's folder is searched, whatever --tool says: the CLI's lock is the only record of what it installed, and it
+// is named for deletion too, since `npx skills update` reinstalls everything it lists over the links made here.
+function warnAboutThirdPartySkills(home) {
+  const locks = skillLocks(home, isRealHome(home) ? process.env.XDG_STATE_HOME : undefined);
+  if (!locks.length) return null;
+  const names = locks.flatMap((lock) => lock.names);
+  const dirs = [...TOOLS.map((tool) => globalTargets(tool, home).skillsDir), join(home, ".agents", "skills")];
+  const folders = thirdPartySkills(names, dirs);
+  const toDelete = [...folders, ...locks.map(({ file }) => file)];
+  return `The skills CLI installed third-party skills here (${[...new Set(names)].join(", ")}), and this config uses none (ADR 0013). Delete what is left of them, so none loads and "npx skills update" cannot bring them back:\n${toDelete.map((path) => `  ${path}`).join("\n")}`;
 }
 
 main().then(

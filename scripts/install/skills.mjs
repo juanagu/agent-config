@@ -1,20 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { SKILLS_SOURCE } from "./targets.mjs";
-
-// One skill per line in skills.txt and skills.optional.txt:
-//   <github repo> <skill name> [description shown when asking]
-export function readSkillList(file) {
-  return readFileSync(file, "utf8")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("#"))
-    .map((line) => {
-      const [repo, name, ...rest] = line.split(/\s+/);
-      return { repo, name, description: rest.join(" ") };
-    });
-}
 
 function skillDirs(source) {
   if (!existsSync(source)) return [];
@@ -30,17 +16,33 @@ export function linkRepoSkills(linker, repoDir, skillsDir) {
   return linker.sweepDroppedLinks(skillsDir, names, source);
 }
 
-// Third-party skills land in Claude's folder (that is where `npx skills` puts them); every other
-// tool gets a link to each one that is there.
-export function linkInstalledSkills(linker, names, fromDir, toDir) {
-  return names.filter((name) => existsSync(join(fromDir, name))).map((name) => linker.link(join(toDir, name), join(fromDir, name)));
+// The `skills` CLI's own list of what it installed: `~/.agents`, or the XDG state folder where one is set.
+export function skillLocks(home, stateHome) {
+  const files = [join(home, ".agents", ".skill-lock.json"), ...(stateHome ? [join(stateHome, "skills", ".skill-lock.json")] : [])];
+  return files.map((file) => ({ file, names: lockedSkillNames(file) })).filter(({ names }) => names.length);
 }
 
-export function installSkill({ repo, name }) {
-  // stdin is closed: npx would otherwise read whatever follows on the terminal.
-  const result = spawnSync("npx", ["-y", "skills", "add", repo, "--skill", name, "--global", "--agent", "claude-code", "--yes"], {
-    stdio: ["ignore", "inherit", "inherit"],
-    shell: process.platform === "win32",
-  });
-  return result.status === 0;
+function lockedSkillNames(lockFile) {
+  try {
+    return Object.keys(JSON.parse(readFileSync(lockFile, "utf8")).skills ?? {});
+  } catch {
+    return [];
+  }
+}
+
+// The real folders under those names that live in `dirs`, each once however many tools link to it. A link that leads
+// anywhere else is not the CLI's: this clone's own skill, or a fork the user pointed it at. The standards take no
+// third-party skill (ADR 0013), but removing one is the user's step.
+export function thirdPartySkills(names, dirs) {
+  const parents = dirs.map(realPathOrNull).filter(Boolean);
+  const found = dirs.flatMap((dir) => names.map((name) => realPathOrNull(join(dir, name)))).filter(Boolean);
+  return [...new Set(found)].filter((path) => parents.includes(dirname(path)));
+}
+
+function realPathOrNull(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
 }

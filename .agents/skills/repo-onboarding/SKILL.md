@@ -22,7 +22,7 @@ Run it from the main session: step 4 is where the user answers, and steps 5 and 
    - configuration and secrets (env vars, `.env.example`, a secrets manager) by name and `file:line`, never the value: a secret found in the code is cited, not quoted, in the inventory, the message to the user and every doc; and how it deploys (CI workflows, Dockerfiles, hosting config, Function App settings);
    - how it runs and tests locally, as far as the code shows.
 
-   Use CodeGraph where the repo has `.codegraph/`. For TypeScript, Python, Java, Go or Rust, archify's Code Analysis (`node <archify-dir>/bin/archify.mjs code-analysis prepare <worktree> --out <scratchpad>/analysis --language <ts|py|java|go|rust>`) adds a module and dependency map with cycles, complexity and leaks, each with its source; Dart, Kotlin, Swift and the rest are read directly. Its result covers only the language you pass: in a repo that is mostly Kotlin it analyzes the TypeScript and doesn't say it skipped the Kotlin, so count the files by extension first. Check each finding against the source before it goes in the inventory: a cycle between modules can come from how it groups folders, not from the files. Load the stack's architecture skill before judging structure.
+   Use CodeGraph where the repo has `.codegraph/`. Check each finding against the source before it goes in the inventory. Load the stack's architecture skill before judging structure.
 
 4. **Sort what you found, and get the reasons.** Compare the inventory with `AGENTS.md` (default stack, Code principles, Structure rules, Testing) and the stack's architecture skill, and put each finding an agent working here would notice in one of three groups:
    - **Keep**: a deliberate choice that departs from what the standards would pick for new work and still holds (a sync call where a queue is the default, a client calling several services directly with no BFF, hand-written queries where the stack's skill puts a repository). It gets an ADR, so nobody reopens it.
@@ -34,14 +34,14 @@ Run it from the main session: step 4 is where the user answers, and steps 5 and 
 5. **Write the docs.** Dispatch `technical-writer` with the worktree's absolute path, the inventory, the approved list and the layout and language from step 1. It writes:
    - **ADRs**, one per Keep entry, numbered after any that exist, plus the index. Status `Accepted (recorded after the fact, <date>)` or the repo's equivalent; context, decision and consequences as the code shows them today; alternatives only when the history names them.
    - **`docs/architecture.md`**: the system's shape (components, what it talks to, where its data lives, where it runs), the diagrams below, links to the ADRs, and its `code:` list (`AGENTS.md`, Knowledge). An index, a page or two.
-   - **The diagrams**, drawn with archify from the inventory, each element citing its `file:line`, and embedded as PNGs (`technical-writer`, Diagrams). One that doesn't apply is left out, not drawn thin:
+   - **The diagrams**, drawn from the inventory with the `diagrams` skill, in the doc, whose `code:` lists the files they show. One that doesn't apply is left out, not drawn thin:
 
      | Diagram | When | Answers |
      | --- | --- | --- |
-     | `architecture` | always | what the system is made of, what it talks to, where its data lives |
-     | `sequence` | the main flow crosses services, queues or a third party | what happens, in order, when the main thing a user or caller does runs |
-     | `erd` | the repo owns a database | which tables or containers it owns and how they relate |
-     | `lifecycle` | a record moves through states | which states exist and what moves it from one to the next |
+     | `flowchart` | always | what the system is made of, what it talks to, where its data lives |
+     | `sequenceDiagram` | the main flow crosses services, queues or a third party | what happens, in order, when the main thing a user or caller does runs |
+     | `erDiagram` | the repo owns a database | which tables or containers it owns and how they relate |
+     | `stateDiagram-v2` | a record moves through states | which states exist and what moves it from one to the next |
 
      The `architecture` one goes in `docs/architecture.md`; the others there too, or in the feature doc they explain when the repo has one.
    - **The project pointers**, about a dozen lines, in the project `AGENTS.md`. Each line one fact: what the repo is; its stack and which architecture skill to load before touching it; where the plan, architecture, decisions, feature map (when the repo has one) and run recipe live; the issue board; each service's trust boundary (who calls it and what input can reach it) with the ADR that sets it; the repo's own conventions (docs language, base branch where it isn't the default); then "for new code": each Contain entry (what not to copy, where it is, what to do instead, its issue if any) and each Keep entry with its ADR. It restates no standard. Beside a new `AGENTS.md`, a `CLAUDE.md` holding `@AGENTS.md`; an existing `CLAUDE.md` only gains that line when it lacks it.
@@ -61,5 +61,5 @@ Run it from the main session: step 4 is where the user answers, and steps 5 and 
 - The Fix entries, the Contain refactors and the checks adoption are issues opened after the user's answer, and no secret value appears in any doc.
 - The project pointers, `docs/architecture.md` and `DEVELOPMENT.md` exist (or their equivalents in the repo's layout), and each points at the others instead of repeating them.
 - The cold-start agent could state how to run the repo and where a next change goes, and its stalling gaps are fixed.
-- Every diagram cites code that the branch has, and its JSON, SVG and PNG are committed together.
+- Every diagram cites code that the branch has, and was looked at rendered.
 - The PR changes docs only.

@@ -36,7 +36,7 @@ function realOrSpelling(path) {
   }
 }
 
-// Tools that ignore --home (npx skills, claude mcp add) may run only when it names the real home.
+// Tools that ignore --home (claude mcp add) may run only when it names the real home.
 export function isRealHome(home) {
   return samePath(home, homedir());
 }

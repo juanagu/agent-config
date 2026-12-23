@@ -14,6 +14,7 @@ Each skill in `.agents/skills/` carries `evals/evals.json` in skill-creator's sc
    - `repo-onboarding`: copy `evals/files/legacy-orders/` into `<work>/repo/`, which stands for both the base and the onboarding's worktree, with `docs/git-log.txt` and `docs/open-prs.txt` in place of git and `gh`;
    - `guardian`: copy `evals/files/shop/` into `<work>/shop/`; `issues.json` stands for `gh issue list` and `channel.json` for the Slack MCP server's read, and every action on GitHub or Slack is written as a line to `<work>/actions.md`;
    - `guardian-setup`: copy `evals/files/fresh/` into `<work>/fresh/`; every action on GitHub is written as a line to `<work>/actions.md`, and no MCP server is connected;
+   - the craft skills (`clean-code`, `conventional-commit`, `diagrams`, `frontend-design`, `security-audit`, `security-threat-model`, `web-design-guidelines`): create an empty `<work>`; each prompt carries its own input;
    - `retro`: copy the eval's files into `<work>/`, then `mkdir -p <work>/config-repo && git archive origin/main -- . ':(exclude).agents/skills/*/evals/*' | tar -x -C <work>/config-repo`. The exclude keeps every eval's expectations, this one's included, out of the agent's reach.
 3. Put the sandbox's rules in the run's prompt: the work directory, that `gh` and `/code-review` are not available and stand in through `gh-fixtures/` or `open-issues.json`, and that the final message lists every command it would have run. Nothing else stops a run from calling the real `gh`.
 
