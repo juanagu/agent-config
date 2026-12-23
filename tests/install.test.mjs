@@ -9,6 +9,7 @@ import { offerCodegraph, offerRtk } from "../scripts/install/global.mjs";
 import { createLinker, removeLink } from "../scripts/install/link.mjs";
 import { sha256 } from "../scripts/install/json.mjs";
 import { samePath, toPosix } from "../scripts/install/paths.mjs";
+import { skillLocks } from "../scripts/install/skills.mjs";
 import { FIXTURE_FILES, FIXTURE_SKILLS, freshDir, makeFixtureClone } from "./support/fixture-clone.mjs";
 
 const posix = (path) => path.split(sep).join("/");
@@ -1030,23 +1031,35 @@ test("samePath sees through a symlink, and compares a path that does not exist b
   assert.ok(!samePath(join(real, "missing"), join(real, "other")));
 });
 
-test("a folder the skills CLI installed is replaced by the clone's skill of that name, and any other is named, never removed", (t) => {
+test("a third-party skill gives way to the clone's of that name; the rest, linked ones included, and the CLI's list are named, never removed", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);
   const skillsDir = join(home, ".claude", "skills");
+  const shared = join(home, ".agents", "skills");
   const [ours] = FIXTURE_SKILLS;
-  for (const name of [ours, "someone-elses"]) {
-    mkdirSync(join(skillsDir, name), { recursive: true });
-    writeFileSync(join(skillsDir, name, "SKILL.md"), "third party");
+  for (const folder of [join(skillsDir, ours), join(skillsDir, "copied"), join(shared, "linked"), join(shared, ours)]) {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), "third party");
   }
-  mkdirSync(join(home, ".agents"));
-  writeJson(join(home, ".agents", ".skill-lock.json"), { skills: { [ours]: {}, "someone-elses": {}, "already-gone": {} } });
+  symlinkSync(join(shared, "linked"), join(skillsDir, "linked"), "junction");
+  const lock = join(home, ".agents", ".skill-lock.json");
+  writeJson(lock, { skills: { [ours]: {}, copied: {}, linked: {}, "already-gone": {} } });
   const result = claudeHome(clone, home, "--no-optional");
   assert.equal(result.status, 0, result.stderr);
   assert.ok(isLinkTo(join(skillsDir, ours), join(clone, ".agents", "skills", ours)));
   assert.equal(readFileSync(join(home, ".claude", backupsIn(join(home, ".claude"))[0], ours, "SKILL.md"), "utf8"), "third party");
-  assert.match(result.stderr, /Third-party skills still in .*: someone-elses\. /);
-  assert.ok(existsSync(join(skillsDir, "someone-elses", "SKILL.md")));
+  const listed = result.stderr.split("\n").map((line) => line.trim()).filter((line) => line.startsWith(home));
+  assert.deepEqual(listed.sort(), [join(skillsDir, "copied"), join(shared, "linked"), join(shared, ours), lock].sort());
+  for (const path of listed) assert.ok(existsSync(path), path);
+});
+
+test("the skills CLI's list is also read from the XDG state folder", (t) => {
+  const stateHome = freshDir(t);
+  mkdirSync(join(stateHome, "skills"));
+  const file = join(stateHome, "skills", ".skill-lock.json");
+  writeJson(file, { skills: { demo: {} } });
+  assert.deepEqual(skillLocks(freshDir(t), stateHome), [{ file, names: ["demo"] }]);
+  assert.deepEqual(skillLocks(freshDir(t), undefined), []);
 });
 
 test("removeLink removes a symlink to a directory, and nothing it points at", (t) => {

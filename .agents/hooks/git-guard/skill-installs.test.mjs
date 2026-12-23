@@ -1,38 +1,71 @@
 // Run with: node --test .agents/hooks/git-guard/skill-installs.test.mjs
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { skillInstallReason } from "./skill-installs.mjs";
+import { check } from "./git-guard.mjs";
 
-const refused = (command, shell) => assert.match(skillInstallReason(command, shell) ?? "allowed", /Third-party skills are not installed/, command);
-const allowed = (command) => assert.equal(skillInstallReason(command), null, command);
+const HOOK = path.join(import.meta.dirname, "git-guard.mjs");
+const REFUSAL = /Third-party skills are not installed/;
+let dir;
+const originalConfig = process.env.GIT_GUARD_CONFIG;
 
-describe("installing a third-party skill", () => {
-  it("is refused through the skills CLI, however it is run", () => {
+before(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "skill-guard-"));
+  process.env.GIT_GUARD_CONFIG = path.join(dir, "none.json");
+});
+after(() => {
+  if (originalConfig === undefined) delete process.env.GIT_GUARD_CONFIG;
+  else process.env.GIT_GUARD_CONFIG = originalConfig;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const refused = (command, shell = "bash") => assert.match(check(command, dir, shell) ?? "allowed", REFUSAL, command);
+const allowed = (command) => assert.equal(check(command, dir, "bash"), null, command);
+
+describe("a third-party skill", () => {
+  it("is not installed through a package runner, whatever the package is written as", () => {
     for (const command of [
       "npx skills add owner/repo",
       "npx -y skills@latest add https://kit.example.sh --skill demo --global",
-      "npx --yes skills add owner/repo",
-      "bunx skills add owner/repo",
-      "pnpm dlx skills add owner/repo",
-      "npm exec skills -- add owner/repo",
-      "npx github:vercel-labs/skills add owner/repo",
-      "skills add owner/repo",
-      "npx skills update",
-      "npx skills install",
+      "npx -p skills skills add owner/repo",
+      'npx -c "skills add owner/repo"',
+      "npx github:vercel-labs/skills#main add owner/repo",
+      "npx https://github.com/vercel-labs/skills.git add owner/repo",
       "npx add-skill owner/repo",
-      "cd /tmp && npx skills add owner/repo",
-      "HOME=/tmp/x npx skills add owner/repo",
-      'bash -c "npx skills add owner/repo"',
-      "npx skills \\\n  add owner/repo",
+      "bunx skills add owner/repo",
+      "bun x skills add owner/repo",
+      "pnpm dlx skills add owner/repo",
+      "pnpm --silent dlx skills add owner/repo",
+      "npm exec skills -- add owner/repo",
+      "npm --yes exec skills -- add owner/repo",
     ]) refused(command);
     refused("npx.cmd skills add owner/repo", "powershell");
   });
-  it("is refused through gh", () => {
-    for (const command of ["gh skill install owner/repo", "gh skills install owner/repo demo", "gh skill update --all"]) refused(command);
+  it("is not updated, synced or run in place either", () => {
+    for (const verb of ["update", "upgrade", "install", "sync -y", "experimental_sync", "use owner/repo@demo"]) refused(`npx skills ${verb}`);
   });
-  it("leaves reading, removing and ordinary uses of the word alone", () => {
+  it("is not installed by the CLI itself or by gh", () => {
+    for (const command of ["skills add owner/repo", "/opt/bin/skills add owner/repo", "gh skill install owner/repo", "gh skills install owner/repo demo", "gh skill update --all"]) refused(command);
+  });
+  it("is not installed from inside the shell syntax docs/git-guard.md lists", () => {
+    for (const command of [
+      "cd /tmp && npx skills add owner/repo",
+      "HOME=/tmp/x skills add owner/repo",
+      "sudo skills add owner/repo",
+      "if true; then skills add owner/repo; fi",
+      "(npx -y skills add owner/repo)",
+      "(gh skill install owner/repo)",
+      "x=$(npx skills add owner/repo)",
+      'eval "npx skills add owner/repo"',
+      'bash -c "npx skills add owner/repo"',
+      "bash <<EOF\nnpx skills add owner/repo\nEOF",
+      "npx skills \\\n  add owner/repo",
+    ]) refused(command);
+  });
+  it("can be listed, previewed, removed and talked about", () => {
     for (const command of [
       "npx skills list",
       "npx skills remove find-skills --global",
@@ -48,11 +81,17 @@ describe("installing a third-party skill", () => {
       "grep -rn 'npx skills add' docs",
     ]) allowed(command);
   });
-  it("is wired into the hook", () => {
-    const hook = path.join(import.meta.dirname, "git-guard.mjs");
-    const input = JSON.stringify({ tool_name: "Bash", cwd: import.meta.dirname, tool_input: { command: "npx skills add owner/repo" } });
-    const result = spawnSync(process.execPath, [hook, "--tool", "claude"], { input, encoding: "utf8" });
-    assert.equal(result.status, 2);
-    assert.match(result.stderr, /^git-guard: Third-party skills/);
+  it("is refused by the hook, a config file that does not parse included", () => {
+    const config = path.join(dir, "broken.json");
+    writeFileSync(config, "{ oops");
+    const run = (GIT_GUARD_CONFIG, command) => {
+      const input = JSON.stringify({ tool_name: "Bash", cwd: dir, tool_input: { command } });
+      return spawnSync(process.execPath, [HOOK, "--tool", "claude"], { input, encoding: "utf8", env: { ...process.env, GIT_GUARD_CONFIG } });
+    };
+    const refusal = run(path.join(dir, "none.json"), "npx skills add owner/repo");
+    assert.equal(refusal.status, 2);
+    assert.match(refusal.stderr, REFUSAL);
+    assert.equal(run(config, "npx skills add owner/repo").status, 2);
+    assert.equal(run(config, "ls .agents/skills").status, 0);
   });
 });

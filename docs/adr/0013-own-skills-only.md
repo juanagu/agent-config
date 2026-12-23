@@ -25,5 +25,5 @@ The installer ran `npx skills add` for six skills from other people's repos, and
 - Security-audit loses Cloudflare's scripts, which checked findings and coverage by program. Ours relies on a separate pass that tries to disprove each finding, and on a coverage table.
 - Mermaid diagrams look plainer, and don't cite a line per node: the doc's `code:` list says when one may be stale. `docs-check` still checks the archify pictures repos already have, which stay until their content changes.
 - `repo-onboarding` and `feature-map-backfill` lose archify's code analysis, and read the code directly or through CodeGraph.
-- On the next `install.mjs --update`, our skills replace the installed folders of the same name (those are moved to the tool's `backup-` folder), and the installer names any other skill the `skills` CLI left behind. It deletes none.
+- On the next `install.mjs --update`, our skills replace the installed folders of the same name (those are moved to the tool's `backup-` folder), and the installer lists what the `skills` CLI left behind, its lock file included, since `npx skills update` would reinstall everything named there. It deletes none.
 - Skills a tool ships with, or that come with the user's account, are outside this decision. So are plugins and MCP servers.

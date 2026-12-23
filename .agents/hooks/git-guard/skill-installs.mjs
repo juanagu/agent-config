@@ -1,38 +1,49 @@
-// The third-party skill rule (AGENTS.md, Workflow; ADR 0013): no command installs or updates an agent skill
+// The third-party skill rule (AGENTS.md, Workflow; ADR 0013): no command installs, updates or runs an agent skill
 // from someone else's repo, through the `skills` CLI (`npx skills add`), its old name `add-skill`, or
-// `gh skill install`. `skills` is also an ordinary folder name, so unlike a declared CLI it counts as a call only
-// as the command itself or behind a package runner.
-import { argsFrom, assertReadable, commandName, scanCommandLine, unquote, viaRunner, wordCandidates } from "./call-scan.mjs";
-import { foldContinuations } from "./segments.mjs";
+// `gh skill install`. It reads one command's words from its program on (programs.mjs), as the git rules do.
+import { programName } from "./programs.mjs";
 
-const INSTALLS = new Set(["add", "a", "install", "i", "update", "upgrade", "experimental_install", "experimental_sync"]);
-const GH_INSTALLS = new Set(["install", "add", "update"]);
-const GH_SKILL = new Set(["skill", "skills"]);
-const MENTIONS = /skill/i;
+// `use` runs a remote skill without installing it; `sync` links the ones npm dependencies carry.
+const INSTALLS = new Set(["add", "a", "install", "i", "update", "upgrade", "use", "sync", "experimental_install", "experimental_sync"]);
+const RUNNERS = new Set(["npx", "bunx", "pnpx"]);
+const MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
+const RUNNER_VERBS = new Set(["exec", "dlx", "x"]);
 
 const REASON =
-  "Third-party skills are not installed or updated (AGENTS.md, Workflow): a skill is instructions and scripts that run with your permissions. " +
+  "Third-party skills are not installed, updated or run (AGENTS.md, Workflow): a skill is instructions and scripts that run with your permissions. " +
   "Tell the user what it would give them. If they want it, write our own version in the agent-config repo (docs/customizing.md there).";
 
-function find(raw) {
-  const names = wordCandidates(raw);
-  return ["add-skill", "skills", "skill"].find((name) => names.includes(name)) ?? null;
+// The package a runner is given, by its bare name: `skills@latest`, `npm:skills`, `github:owner/skills#main`, `https://…/skills.git`.
+const packageName = (word) => word.toLowerCase().replace(/#.*$/, "").replace(/(?<=.)@[^/@]*$/, "").replace(/\.git$/, "").replace(/^.*[/:]/, "");
+
+const plainWords = (words) => words.filter((word) => !word.startsWith("-"));
+
+function installs(name, args) {
+  const [verb] = plainWords(args);
+  if (name === "add-skill") return Boolean(verb);
+  return name === "skills" && INSTALLS.has(verb);
 }
 
-const firstWord = (args) => args.find((arg) => arg !== "--" && !arg.startsWith("-"));
-
-function reason(raws, start, name) {
-  const args = argsFrom(raws, start);
-  const verb = firstWord(args);
-  if (GH_SKILL.has(name) && commandName(unquote(raws[start - 1] ?? "")) === "gh") return GH_INSTALLS.has(verb) ? REASON : null;
-  if (name === "skill" || !(start === 0 || viaRunner(raws, start))) return null;
-  if (name === "add-skill") return verb ? REASON : null;
-  return INSTALLS.has(verb) ? REASON : null;
+// A runner's package can follow options with values (`-p skills skills add`) or sit in one string (`-c "skills add x"`),
+// so every word is tried.
+function runnerInstalls(args) {
+  const words = args.flatMap((word) => word.split(/\s+/)).filter(Boolean);
+  return words.some((word, i) => installs(packageName(word), words.slice(i + 1)));
 }
 
-// The reason to refuse a whole command line, or null.
-export function skillInstallReason(command, shell = "bash") {
-  if (!MENTIONS.test(foldContinuations(command, shell))) return null;
-  assertReadable(command, shell);
-  return scanCommandLine(command, { find, reason }, shell);
+function ghInstalls(args) {
+  const [group, verb] = plainWords(args);
+  return ["skill", "skills"].includes(group) && INSTALLS.has(verb);
 }
+
+// The reason to refuse one command, or null.
+export function skillInstallReason([program, ...args]) {
+  const name = programName(program);
+  const isRunner = RUNNERS.has(name) || (MANAGERS.has(name) && args.some((arg) => RUNNER_VERBS.has(arg)));
+  const refused = installs(name, args) || (name === "gh" && ghInstalls(args)) || (isRunner && runnerInstalls(args));
+  return refused ? REASON : null;
+}
+
+// Whether a line that could not be read may hold such a call (fail-closed.mjs).
+export const mayInstallSkill = (command) =>
+  /\badd-skill\b|\bskills\s+(?:add|a|install|i|update|upgrade|use|sync)\b/i.test(command) || (/\bskills\b/i.test(command) && /\b(?:npx|bunx|pnpx|dlx|exec)\b/i.test(command));

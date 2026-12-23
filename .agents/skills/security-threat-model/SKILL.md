@@ -30,4 +30,6 @@ Write `docs/security/threat-model.md`, or where the repo keeps such docs, with `
 - **Threats**: a table of path, existing controls (cited), gap, likelihood, impact, priority, recommendation.
 - **Where to look first**: the files a manual review should start with, and why.
 
+While a gap it describes is open, the file is a guide to the attack: in a public repo keep it out of git and ask the user where it should live.
+
 Never write a secret you came across into the file. Say where it is and that it must be rotated. Before finishing, check that every entry point you found appears in a boundary, and that no claim lacks its source.

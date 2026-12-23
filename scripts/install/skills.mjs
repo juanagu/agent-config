@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, sep } from "node:path";
 import { SKILLS_SOURCE } from "./targets.mjs";
 
 function skillDirs(source) {
@@ -16,10 +16,10 @@ export function linkRepoSkills(linker, repoDir, skillsDir) {
   return linker.sweepDroppedLinks(skillsDir, names, source);
 }
 
-// Skills the `skills` CLI installed and that are still a folder of their own: the standards take no
-// third-party skill (ADR 0013), but one already there is the user's to remove, so it is only named.
-export function thirdPartySkills(home, skillsDir) {
-  return lockedSkillNames(join(home, ".agents", ".skill-lock.json")).filter((name) => lstatSync(join(skillsDir, name), { throwIfNoEntry: false })?.isDirectory());
+// The `skills` CLI's own list of what it installed: `~/.agents`, or the XDG state folder where one is set.
+export function skillLocks(home, stateHome) {
+  const files = [join(home, ".agents", ".skill-lock.json"), ...(stateHome ? [join(stateHome, "skills", ".skill-lock.json")] : [])];
+  return files.map((file) => ({ file, names: lockedSkillNames(file) })).filter(({ names }) => names.length);
 }
 
 function lockedSkillNames(lockFile) {
@@ -27,5 +27,21 @@ function lockedSkillNames(lockFile) {
     return Object.keys(JSON.parse(readFileSync(lockFile, "utf8")).skills ?? {});
   } catch {
     return [];
+  }
+}
+
+// The real folders behind those names in `dirs` that are not this clone's own skills, each once however many
+// tools link to it. The standards take no third-party skill (ADR 0013), but removing one is the user's step.
+export function thirdPartySkills(names, dirs, repoDir) {
+  const ours = join(realpathSync(repoDir), SKILLS_SOURCE) + sep;
+  const found = dirs.flatMap((dir) => names.map((name) => realPathOrNull(join(dir, name))));
+  return [...new Set(found)].filter((path) => path && !path.startsWith(ours));
+}
+
+function realPathOrNull(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
   }
 }

@@ -10,7 +10,7 @@
 //     trunk counts) the two rules above allow commits and plain pushes on trunk; deleting it (`:main`
 //     included) and rewriting it (a force, `+`, --mirror, --prune) stay blocked, and so does the rest
 //   - a line continuation is joined where the command is split (segments.mjs), as the shell does
-//   - no third-party skill installed or updated: `npx skills add`, `gh skill install` (skill-installs.mjs)
+//   - no third-party skill installed, updated or run: `npx skills add`, `gh skill install` (skill-installs.mjs)
 //   - no --no-verify, commit -n, or a -c override that disables hooks or signing
 //   - no branch switch in a checkout listed in ~/.config/agent-config/git-guard.json (it serves a dev
 //     server), `gh pr checkout` and `git stash branch` included, and no stash push (a bare `git stash`
@@ -159,9 +159,7 @@ function checkAs(command, cwd, shell, deadline) {
   if (environment) return environment;
   const database = databaseReason(command, loadDatabaseRules(config), shell);
   if (database) return database;
-  const skillInstall = skillInstallReason(command, shell);
-  if (skillInstall) return skillInstall;
-  if (!/\b(git|gh)\b/i.test(foldContinuations(command, shell))) return null;
+  if (!/\b(git|gh)\b|skill/i.test(foldContinuations(command, shell))) return null;
   return readLine(command, newWorld(newDirectoryState(cwd)), shell, { config, served: null, seen: new Map(), deadline }).reason;
 }
 
@@ -221,12 +219,14 @@ function readCommands(command, world, shell, state) {
   return { ends: scope.worlds };
 }
 
-// One command, from its program on: a directory change is followed, a git or gh call is checked where it runs.
+// One command, from its program on: a directory change is followed, a skill install is refused, and a git or gh call is checked where it runs.
 function checkCall({ words, folders, apart }, world, state) {
   const unchanged = { worlds: [world] };
   if (!words.length) return unchanged;
   const moved = apart ? null : moveDirectory(world.dirs, words);
   if (moved) return { worlds: [{ ...world, dirs: moved }] };
+  const skillInstall = skillInstallReason(words);
+  if (skillInstall) return { reason: skillInstall };
   const parsed = parseGit(words) ?? parseGh(words);
   if (!parsed) return unchanged;
   if (unreadableCall(parsed)) return { reason: UNREADABLE_REASON };
