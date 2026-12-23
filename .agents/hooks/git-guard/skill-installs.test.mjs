@@ -41,6 +41,15 @@ describe("a third-party skill", () => {
       "pnpm --silent dlx skills add owner/repo",
       "npm exec skills -- add owner/repo",
       "npm --yes exec skills -- add owner/repo",
+      "npm exec -- skills add owner/repo",
+      "npm exec -c='skills add owner/repo'",
+      "npx --call='skills add owner/repo'",
+      "npx --package=skills skills add owner/repo",
+      "pnpm skills add owner/repo",
+      "pnpm --filter web exec skills add owner/repo",
+      "yarn skills add owner/repo",
+      "corepack pnpm dlx skills add owner/repo",
+      "deno run -A npm:skills add owner/repo",
     ]) refused(command);
     refused("npx.cmd skills add owner/repo", "powershell");
   });
@@ -75,6 +84,11 @@ describe("a third-party skill", () => {
       "git add .agents/skills",
       "cp -r skills add",
       "npm run build -- skills",
+      "npx vitest run skills update",
+      "npx vitest run .agents/skills use",
+      "npx tsx scripts/x.ts skills use",
+      "pnpm add skills",
+      "npm run skills update",
       "mkdir skills && touch skills/add",
       "git commit -m 'stop running npx skills add'",
       'gh pr create --title "no more npx skills add"',
@@ -91,7 +105,7 @@ describe("a third-party skill", () => {
     const refusal = run(path.join(dir, "none.json"), "npx skills add owner/repo");
     assert.equal(refusal.status, 2);
     assert.match(refusal.stderr, REFUSAL);
-    assert.equal(run(config, "npx skills add owner/repo").status, 2);
+    for (const command of ["npx skills add owner/repo", "bun x skills@latest add owner/repo", "npm x skills@latest add owner/repo"]) assert.equal(run(config, command).status, 2, command);
     assert.equal(run(config, "ls .agents/skills").status, 0);
   });
 });

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { SKILLS_SOURCE } from "./targets.mjs";
 
 function skillDirs(source) {
@@ -30,12 +30,13 @@ function lockedSkillNames(lockFile) {
   }
 }
 
-// The real folders behind those names in `dirs` that are not this clone's own skills, each once however many
-// tools link to it. The standards take no third-party skill (ADR 0013), but removing one is the user's step.
-export function thirdPartySkills(names, dirs, repoDir) {
-  const ours = join(realpathSync(repoDir), SKILLS_SOURCE) + sep;
-  const found = dirs.flatMap((dir) => names.map((name) => realPathOrNull(join(dir, name))));
-  return [...new Set(found)].filter((path) => path && !path.startsWith(ours));
+// The real folders under those names that live in `dirs`, each once however many tools link to it. A link that leads
+// anywhere else is not the CLI's: this clone's own skill, or a fork the user pointed it at. The standards take no
+// third-party skill (ADR 0013), but removing one is the user's step.
+export function thirdPartySkills(names, dirs) {
+  const parents = dirs.map(realPathOrNull).filter(Boolean);
+  const found = dirs.flatMap((dir) => names.map((name) => realPathOrNull(join(dir, name)))).filter(Boolean);
+  return [...new Set(found)].filter((path) => parents.includes(dirname(path)));
 }
 
 function realPathOrNull(path) {

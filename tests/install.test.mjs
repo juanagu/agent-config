@@ -1053,6 +1053,21 @@ test("a third-party skill gives way to the clone's of that name; the rest, linke
   for (const path of listed) assert.ok(existsSync(path), path);
 });
 
+test("leftover third-party skills are found whatever --tool says, and a skill the user pointed at their fork is not one", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const fork = join(freshDir(t), "forked");
+  const copied = join(home, ".claude", "skills", "copied");
+  for (const folder of [fork, copied, join(home, ".cursor", "skills"), join(home, ".agents")]) mkdirSync(folder, { recursive: true });
+  symlinkSync(fork, join(home, ".cursor", "skills", "forked"), "junction");
+  writeJson(join(home, ".agents", ".skill-lock.json"), { skills: { copied: {}, forked: {} } });
+  const result = global(clone, home, "--tool", "cursor", "--no-optional", "--skip-skills");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /--skip-skills does nothing now/);
+  assert.ok(result.stderr.includes(copied), result.stderr);
+  assert.ok(!result.stderr.includes(fork), result.stderr);
+});
+
 test("the skills CLI's list is also read from the XDG state folder", (t) => {
   const stateHome = freshDir(t);
   mkdirSync(join(stateHome, "skills"));

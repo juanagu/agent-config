@@ -18,7 +18,7 @@ import { answersFile, createPrompter } from "./install/prompts.mjs";
 import { installProject } from "./install/project.mjs";
 import { isRealHome } from "./install/paths.mjs";
 import { skillLocks, thirdPartySkills } from "./install/skills.mjs";
-import { globalTargets } from "./install/targets.mjs";
+import { globalTargets, TOOLS } from "./install/targets.mjs";
 
 const self = fileURLToPath(import.meta.url);
 const repoDir = dirname(dirname(self));
@@ -57,19 +57,20 @@ async function installEverywhere(flags) {
   const identityWarning = checkGitIdentity(home);
   prompter.save();
   // Last, whatever the outcome: a warning printed earlier is easily lost above the installer's output.
-  const warnings = [identityWarning, warnAboutThirdPartySkills(home, flags.tools), offDefaultBranchWarning(repoDir, pinnedRef(home))].filter(Boolean);
+  const warnings = [identityWarning, warnAboutThirdPartySkills(home), offDefaultBranchWarning(repoDir, pinnedRef(home))].filter(Boolean);
   console.log("Start a new session in each tool to pick up the config.");
   for (const warning of warnings) console.warn(warning);
   return 0;
 }
 
-// The lock is named too: `npx skills update` reinstalls everything it lists, over the links made here.
-function warnAboutThirdPartySkills(home, tools) {
+// Every tool's folder is searched, whatever --tool says: the CLI's lock is the only record of what it installed, and it
+// is named for deletion too, since `npx skills update` reinstalls everything it lists over the links made here.
+function warnAboutThirdPartySkills(home) {
   const locks = skillLocks(home, isRealHome(home) ? process.env.XDG_STATE_HOME : undefined);
   if (!locks.length) return null;
   const names = locks.flatMap((lock) => lock.names);
-  const dirs = [...tools.map((tool) => globalTargets(tool, home).skillsDir), join(home, ".agents", "skills")];
-  const folders = thirdPartySkills(names, dirs, repoDir);
+  const dirs = [...TOOLS.map((tool) => globalTargets(tool, home).skillsDir), join(home, ".agents", "skills")];
+  const folders = thirdPartySkills(names, dirs);
   const toDelete = [...folders, ...locks.map(({ file }) => file)];
   return `The skills CLI installed third-party skills here (${[...new Set(names)].join(", ")}), and this config uses none (ADR 0013). Delete what is left of them, so none loads and "npx skills update" cannot bring them back:\n${toDelete.map((path) => `  ${path}`).join("\n")}`;
 }

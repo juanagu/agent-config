@@ -87,6 +87,7 @@ export function parseArgs(argv) {
     } else if (arg === "--tool") flags.tools.push(parseTool(requireValue(args, i++)));
     else if (arg === "--home") flags.home = expandHome(requireValue(args, i++));
     else if (arg === "--mode") flags.mode = parseMode(requireValue(args, i++));
+    else if (arg === "--skip-skills") console.log("--skip-skills does nothing now: no third-party skill is installed (ADR 0013).");
     else if (DECISIONS[arg]) flags[DECISIONS[arg][0]] = DECISIONS[arg][1];
     else if (BOOLEAN_FLAGS[arg]) flags[BOOLEAN_FLAGS[arg]] = true;
     else throw new Error(`Unknown option ${arg}. Try --help.`);
