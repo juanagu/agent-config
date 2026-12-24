@@ -17,6 +17,7 @@ import { setMachineMode } from "./install/mode.mjs";
 import { answersFile, createPrompter } from "./install/prompts.mjs";
 import { installProject } from "./install/project.mjs";
 import { isRealHome } from "./install/paths.mjs";
+import { hasHook, readSettings, RETIRED_RTK_NEEDLE } from "./install/settings.mjs";
 import { skillLocks, thirdPartySkills } from "./install/skills.mjs";
 import { globalTargets, TOOLS } from "./install/targets.mjs";
 
@@ -57,7 +58,7 @@ async function installEverywhere(flags) {
   const identityWarning = checkGitIdentity(home);
   prompter.save();
   // Last, whatever the outcome: a warning printed earlier is easily lost above the installer's output.
-  const warnings = [identityWarning, warnAboutThirdPartySkills(home), offDefaultBranchWarning(repoDir, pinnedRef(home))].filter(Boolean);
+  const warnings = [identityWarning, warnAboutThirdPartySkills(home), warnAboutRtkHook(home, flags.tools), offDefaultBranchWarning(repoDir, pinnedRef(home))].filter(Boolean);
   console.log("Start a new session in each tool to pick up the config.");
   for (const warning of warnings) console.warn(warning);
   return 0;
@@ -73,6 +74,14 @@ function warnAboutThirdPartySkills(home) {
   const folders = thirdPartySkills(names, dirs);
   const toDelete = [...folders, ...locks.map(({ file }) => file)];
   return `The skills CLI installed third-party skills here (${[...new Set(names)].join(", ")}), and this config uses none (ADR 0013). Delete what is left of them, so none loads and "npx skills update" cannot bring them back:\n${toDelete.map((path) => `  ${path}`).join("\n")}`;
+}
+
+// The installer used to add this hook, and the entry may by now be the user's own choice, so it is named rather than removed.
+function warnAboutRtkHook(home, tools) {
+  if (!tools.includes("claude")) return null;
+  const { path, settings } = readSettings(globalTargets("claude", home).dir);
+  if (!hasHook(settings, RETIRED_RTK_NEEDLE)) return null;
+  return `${path} still runs the rtk hook on every shell call, and this config no longer uses it. Delete the PreToolUse entry whose command is "rtk hook claude"; while it is there and rtk is not installed, each call reports an error.`;
 }
 
 main().then(

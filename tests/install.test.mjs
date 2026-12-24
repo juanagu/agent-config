@@ -1106,6 +1106,23 @@ test("the retired --rtk and --no-rtk still parse, add no hook, and an old saved 
   assert.deepEqual(answers(home), { codegraph: false });
 });
 
+test("an rtk hook from an earlier install is left in place and named in a closing warning", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  const settingsFile = join(home, ".claude", "settings.json");
+  const clean = claudeHome(clone, home, "--no-optional");
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.doesNotMatch(clean.stderr, /rtk/);
+
+  const settings = readJson(settingsFile);
+  settings.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", command: "rtk hook claude" }] });
+  writeJson(settingsFile, settings);
+  const result = claudeHome(clone, home, "--no-optional");
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stderr.includes(`${settingsFile} still runs the rtk hook`), result.stderr);
+  assert.deepEqual(hookCommands(readJson(settingsFile)), [guardCommand(clone, "claude"), "rtk hook claude"]);
+});
+
 // ---- the weekly dependency-audit nudge ----
 
 const diskCommand = (clone, tool) => nudgeCommand(clone, tool, "disk");
