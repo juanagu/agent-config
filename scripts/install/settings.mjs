@@ -10,9 +10,7 @@ import { GUARD_SCRIPT } from "./targets.mjs";
 
 export const GIT_GUARD_NEEDLE = "git-guard.mjs";
 export const GIT_GUARD_MATCHER = CLAUDE_GUARD_MATCHER;
-export const RTK_NEEDLE = "rtk hook";
-export const RTK_MATCHER = "Bash";
-export const RTK_COMMAND = "rtk hook claude";
+export const RETIRED_RTK_NEEDLE = "rtk hook";
 export const CODEGRAPH_RULE = "mcp__codegraph__*";
 
 const TEMPLATE = join(dirname(fileURLToPath(import.meta.url)), "claude-settings.template.json");
