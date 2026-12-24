@@ -29,7 +29,6 @@ Options:
   --yes                 accept every optional piece that can work, this run only
   --no-optional         the core setup only, this run only, no questions
   --ask                 ask again about pieces answered on an earlier run
-  --rtk, --no-rtk       decide the rtk hook (Claude Code) without asking
   --codegraph, --no-codegraph
                         decide the CodeGraph allow rule (Claude Code) without asking
   --context7, --no-context7
@@ -46,7 +45,7 @@ Options:
                         project's mode (every tool) without asking
   -h, --help
 
-Answers given at a prompt or by --rtk, --codegraph, --context7, --audit-nudge, --disk-nudge and --mode-nudge are kept in
+Answers given at a prompt or by --codegraph, --context7, --audit-nudge, --disk-nudge and --mode-nudge are kept in
 ~/.config/agent-config/config-install.json, so a re-run asks only what it has not asked.`;
 
 const BOOLEAN_FLAGS = {
@@ -60,7 +59,7 @@ const BOOLEAN_FLAGS = {
   "-h": "help",
 };
 
-const DECISIONS = { "--rtk": ["rtk", true], "--no-rtk": ["rtk", false], "--codegraph": ["codegraph", true], "--no-codegraph": ["codegraph", false], "--context7": ["context7", true], "--no-context7": ["context7", false], "--audit-nudge": ["auditNudge", true], "--no-audit-nudge": ["auditNudge", false], "--disk-nudge": ["diskNudge", true], "--no-disk-nudge": ["diskNudge", false], "--mode-nudge": ["modeNudge", true], "--no-mode-nudge": ["modeNudge", false] };
+const DECISIONS = { "--codegraph": ["codegraph", true], "--no-codegraph": ["codegraph", false], "--context7": ["context7", true], "--no-context7": ["context7", false], "--audit-nudge": ["auditNudge", true], "--no-audit-nudge": ["auditNudge", false], "--disk-nudge": ["diskNudge", true], "--no-disk-nudge": ["diskNudge", false], "--mode-nudge": ["modeNudge", true], "--no-mode-nudge": ["modeNudge", false] };
 
 // The value after an option, which must exist and not be another option.
 export function requireValue(args, i) {
@@ -76,7 +75,7 @@ function optionalValue(args, i) {
 
 // npx may or may not swallow the `--` separator, so it is dropped wherever it appears.
 export function parseArgs(argv) {
-  const flags = { global: false, project: null, tools: [], force: false, home: null, update: false, yes: false, noOptional: false, ask: false, rtk: null, codegraph: null, context7: null, auditNudge: null, diskNudge: null, modeNudge: null, mode: null, help: false };
+  const flags = { global: false, project: null, tools: [], force: false, home: null, update: false, yes: false, noOptional: false, ask: false, codegraph: null, context7: null, auditNudge: null, diskNudge: null, modeNudge: null, mode: null, help: false };
   const args = argv.filter((arg) => arg !== "--");
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -88,6 +87,7 @@ export function parseArgs(argv) {
     else if (arg === "--home") flags.home = expandHome(requireValue(args, i++));
     else if (arg === "--mode") flags.mode = parseMode(requireValue(args, i++));
     else if (arg === "--skip-skills") console.log("--skip-skills does nothing now: no third-party skill is installed (ADR 0013).");
+    else if (arg === "--rtk" || arg === "--no-rtk") console.log(`${arg} does nothing now: the installer no longer offers the rtk hook.`);
     else if (DECISIONS[arg]) flags[DECISIONS[arg][0]] = DECISIONS[arg][1];
     else if (BOOLEAN_FLAGS[arg]) flags[BOOLEAN_FLAGS[arg]] = true;
     else throw new Error(`Unknown option ${arg}. Try --help.`);

@@ -119,6 +119,7 @@ export function createPrompter({ file, yes, noOptional, ask }) {
       else delete saved[key];
     }
     delete saved.pinnedRef;
+    delete saved.rtk;
     mkdirSync(dirname(file), { recursive: true });
     writeJson(file, saved);
   }

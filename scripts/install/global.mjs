@@ -1,6 +1,6 @@
 // Global mode: one function per tool, each linking the clone into that tool's user folders and
 // registering the git-guard hook and the session-start nudges there. Claude Code keeps
-// the fuller flow (settings.json from a template, the optional rtk, CodeGraph and Context7
+// the fuller flow (settings.json from a template, the optional CodeGraph and Context7
 // pieces); the other three get links plus a merge into their hook files.
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,8 +13,6 @@ import * as nudge from "./nudge.mjs";
 import * as settings from "./settings.mjs";
 import { linkRepoSkills } from "./skills.mjs";
 import { globalTargets } from "./targets.mjs";
-
-const RTK_URL = "https://github.com/rtk-ai/rtk";
 
 const NOTES = {
   cursor: "Cursor has no user-level standards file: paste AGENTS.md into Cursor Settings → Rules → User Rules, or install per project (--project).",
@@ -112,7 +110,6 @@ async function configureSettings(repoDir, home, { path, settings: current, creat
   const added = [
     await offerGitGuard(repoDir, current, prompter),
     await offerAttribution(current, prompter),
-    await offerRtk(current, prompter, flags),
     await offerCodegraph(current, prompter, flags),
     await offerContext7(current, prompter, flags, home),
   ];
@@ -146,22 +143,6 @@ async function offerAttribution(current, prompter) {
   return true;
 }
 
-// A hook for a binary that is missing fails on every shell call, so --yes adds it only
-// when rtk is there, and an explicit yes gets a warning. PATH is probed only when an answer or
-// the warning needs it.
-export async function offerRtk(current, prompter, flags, isInstalled = hasCommand) {
-  if (settings.hasHook(current, settings.RTK_NEEDLE)) return false;
-  const installed = once(() => isInstalled("rtk"));
-  let add;
-  if (flags.rtk !== null) add = prompter.decide("rtk", flags.rtk);
-  else if (flags.yes) add = installed();
-  else add = await prompter.confirm("rtk", `Add the rtk hook, which compresses shell output (rtk is ${installed() ? "" : "not "}on PATH, ${RTK_URL})?`, installed());
-  if (!add) return false;
-  if (!installed()) console.log(`rtk is not on PATH: its hook fails on every shell call until it is installed (${RTK_URL}).`);
-  settings.addHook(current, settings.RTK_MATCHER, settings.RTK_COMMAND);
-  return true;
-}
-
 export async function offerCodegraph(current, prompter, flags, isInstalled = hasCommand) {
   if (settings.hasAllowRule(current, settings.CODEGRAPH_RULE)) return false;
   let add;
@@ -174,15 +155,6 @@ export async function offerCodegraph(current, prompter, flags, isInstalled = has
   if (!add) return false;
   settings.addAllowRule(current, settings.CODEGRAPH_RULE);
   return true;
-}
-
-function once(compute) {
-  let value;
-  let done = false;
-  return () => {
-    if (!done) [value, done] = [compute(), true];
-    return value;
-  };
 }
 
 // A session-start nudge, for every tool: --no-<name>-nudge takes it out and records the no; an

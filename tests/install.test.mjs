@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { offerCodegraph, offerRtk } from "../scripts/install/global.mjs";
+import { offerCodegraph } from "../scripts/install/global.mjs";
 import { createLinker, removeLink } from "../scripts/install/link.mjs";
 import { sha256 } from "../scripts/install/json.mjs";
 import { samePath, toPosix } from "../scripts/install/paths.mjs";
@@ -48,14 +48,6 @@ const claudeHome = (clone, home, ...extra) => global(clone, home, "--tool", "cla
 function prependToPath(bin, env = process.env) {
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
   return { ...env, [pathKey]: `${bin}${process.platform === "win32" ? ";" : ":"}${env[pathKey]}` };
-}
-
-// An env whose PATH starts with a directory holding an executable stub of `name` that does nothing.
-function withStubOnPath(t, name) {
-  const bin = freshDir(t);
-  if (process.platform === "win32") writeFileSync(join(bin, `${name}.cmd`), "@exit /b 0\r\n");
-  else writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  return prependToPath(bin);
 }
 
 const guardCommand = (clone, tool) => `node "${posix(clone)}/.agents/hooks/git-guard/git-guard.mjs" --tool ${tool}`;
@@ -445,13 +437,13 @@ test("a git-guard entry from the old claude-code-config install is re-pointed at
   mkdirSync(claude);
   writeJson(join(claude, "settings.json"), {
     model: "opus",
-    hooks: { PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [{ type: "command", command: 'node "C:/Users/me/.claude/hooks/git-guard.mjs"' }] }, { matcher: "Bash", hooks: [{ type: "command", command: "rtk hook claude" }] }] },
+    hooks: { PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [{ type: "command", command: 'node "C:/Users/me/.claude/hooks/git-guard.mjs"' }] }, { matcher: "Bash", hooks: [{ type: "command", command: "my-hook run" }] }] },
   });
   const result = claudeHome(clone, home, "--no-optional");
   assert.equal(result.status, 0, result.stderr);
   const settings = readJson(join(claude, "settings.json"));
   assert.equal(settings.model, "opus");
-  assert.deepEqual(hookCommands(settings), [guardCommand(clone, "claude"), "rtk hook claude"]);
+  assert.deepEqual(hookCommands(settings), [guardCommand(clone, "claude"), "my-hook run"]);
   assert.equal(settings.hooks.PreToolUse[0].matcher, "Bash|PowerShell|mcp__.*");
   assert.match(result.stdout, /Updated .*settings\.json/);
 });
@@ -470,42 +462,38 @@ test("--no-optional adds only the git-guard hook to an existing settings.json, a
   assert.deepEqual(answers(home), {});
 });
 
-test("--yes merges the rtk hook and the CodeGraph and Context7 rules once, and keeps no answers", (t) => {
+test("--yes merges the CodeGraph and Context7 rules once, and keeps no answers", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);
   const claude = join(home, ".claude");
   mkdirSync(claude);
   writeJson(join(claude, "settings.json"), { permissions: { allow: ["Read"] } });
-  // --yes adds the rtk hook only when rtk is on PATH, so the run gets a stub instead of the machine's.
-  const env = withStubOnPath(t, "rtk");
-  const run = () => install(clone, ["--global", "--home", home, "--tool", "claude", "--yes"], env);
+  const run = () => claudeHome(clone, home, "--yes");
   assert.equal(run().status, 0);
   assert.equal(run().status, 0);
   const settings = readJson(join(claude, "settings.json"));
   assert.deepEqual(settings.permissions.allow, ["Read", "mcp__codegraph__*", "mcp__context7__*"]);
-  assert.deepEqual(hookCommands(settings).filter((command) => command.includes("rtk")), ["rtk hook claude"]);
   assert.equal(hookCommands(settings).filter((command) => command.includes("git-guard")).length, 1);
   assert.deepEqual(answers(home), {});
 });
 
-test("explicit --rtk and --no-codegraph beat the defaults and are remembered, on a fresh home too", (t) => {
+test("explicit --codegraph and --no-codegraph beat the defaults and are remembered, on a fresh home too", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);
   const claude = join(home, ".claude");
   mkdirSync(claude);
   writeJson(join(claude, "settings.json"), {});
-  assert.equal(claudeHome(clone, home, "--rtk", "--no-codegraph", "--no-context7").status, 0);
+  assert.equal(claudeHome(clone, home, "--codegraph", "--no-context7").status, 0);
   const settings = readJson(join(claude, "settings.json"));
-  assert.ok(hookCommands(settings).includes("rtk hook claude"));
-  assert.equal(settings.permissions, undefined);
-  assert.deepEqual(answers(home), { rtk: true, codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
+  assert.deepEqual(settings.permissions.allow, ["mcp__codegraph__*"]);
+  assert.deepEqual(answers(home), { codegraph: true, context7: false, context7Rule: false, context7Migrated: true });
 
   const fresh = freshDir(t);
-  assert.equal(claudeHome(clone, fresh, "--no-rtk", "--no-codegraph", "--no-context7").status, 0);
+  assert.equal(claudeHome(clone, fresh, "--no-codegraph", "--no-context7").status, 0);
   const created = readJson(join(fresh, ".claude", "settings.json"));
   assert.equal(created.permissions, undefined, "--no-codegraph and --no-context7 are honoured when settings.json is created");
   assert.deepEqual(hookCommands(created), [guardCommand(clone, "claude")]);
-  assert.deepEqual(answers(fresh), { rtk: false, codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
+  assert.deepEqual(answers(fresh), { codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
 });
 
 // Every run here sets --home, so the server is never added for real: the installer prints the
@@ -513,13 +501,13 @@ test("explicit --rtk and --no-codegraph beat the defaults and are remembered, on
 test("--context7 adds the allow rule once and prints the command the server needs under another --home", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);
-  const first = claudeHome(clone, home, "--no-rtk", "--no-codegraph", "--context7");
+  const first = claudeHome(clone, home, "--no-codegraph", "--context7");
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout, /--home is not your home directory .*the Context7 server was not looked for or added .* claude mcp add --scope user --transport http context7 https:\/\/mcp\.context7\.com\/mcp/);
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
-  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7Rule: true });
+  assert.deepEqual(answers(home), { codegraph: false, context7Rule: true });
 
-  assert.equal(claudeHome(clone, home, "--no-rtk", "--no-codegraph", "--context7").status, 0);
+  assert.equal(claudeHome(clone, home, "--no-codegraph", "--context7").status, 0);
   assert.deepEqual(readJson(join(home, ".claude", "settings.json")).permissions.allow, ["mcp__context7__*"]);
 });
 
@@ -533,7 +521,7 @@ function stubClaudeAtRealHome(t, exitCode = 0) {
   else writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" > "${record}"\nexit ${exitCode}\n`, { mode: 0o755 });
   const env = prependToPath(bin, { ...process.env, HOME: home, USERPROFILE: home });
   const clone = makeFixtureClone(t);
-  const run = (...extra) => install(clone, ["--global", "--home", home, "--tool", "claude", "--no-rtk", "--no-codegraph", ...extra], env);
+  const run = (...extra) => install(clone, ["--global", "--home", home, "--tool", "claude", "--no-codegraph", ...extra], env);
   return { home, record, run };
 }
 
@@ -619,7 +607,7 @@ test("an old single answer is copied into the rule's own key once, and marked", 
   writeJson(answersFile(home), { context7: false });
   writeJson(join(home, ".claude.json"), { mcpServers: { context7: { type: "http" } } });
   assert.equal(run().status, 0);
-  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
+  assert.deepEqual(answers(home), { codegraph: false, context7: false, context7Rule: false, context7Migrated: true });
 });
 
 test("an old no to the server stays the server answer, and an old yes is forgotten", (t) => {
@@ -637,7 +625,7 @@ test("an old yes may have meant the rule alone: it migrates to the rule, and the
   writeJson(answersFile(home), { context7: true });
   assert.equal(run().status, 0);
   assert.ok(!existsSync(record), "claude mcp add must not run on an old yes");
-  assert.deepEqual(answers(home), { rtk: false, codegraph: false, context7Rule: true, context7Migrated: true });
+  assert.deepEqual(answers(home), { codegraph: false, context7Rule: true, context7Migrated: true });
 });
 
 test("a failed claude mcp add writes no rule and keeps no yes, so the next run asks again", (t) => {
@@ -758,24 +746,6 @@ test("a settings.json with a BOM is read; one that is not JSON stops the run bef
   assert.deepEqual(readdirSync(join(claude2, "agents")), ["mine.md"]);
   assert.ok(!existsSync(join(claude2, "CLAUDE.md")));
   assert.deepEqual(backupsIn(claude2), []);
-});
-
-test("--yes adds no rtk hook when rtk is not on PATH; an explicit --rtk adds it and says so", (t) => {
-  const clone = makeFixtureClone(t);
-  const home = freshDir(t);
-  const claude = join(home, ".claude");
-  mkdirSync(claude);
-  writeJson(join(claude, "settings.json"), {});
-  const noPath = { ...process.env, PATH: "", Path: "" };
-  const quiet = install(clone, ["--global", "--home", home, "--tool", "claude", "--yes"], noPath);
-  assert.equal(quiet.status, 0, quiet.stderr);
-  assert.ok(!hookCommands(readJson(join(claude, "settings.json"))).includes("rtk hook claude"));
-  assert.ok(hookCommands(readJson(join(claude, "settings.json"))).some((command) => command.includes("git-guard")));
-
-  const explicit = install(clone, ["--global", "--home", home, "--tool", "claude", "--rtk", "--no-codegraph"], noPath);
-  assert.equal(explicit.status, 0, explicit.stderr);
-  assert.ok(hookCommands(readJson(join(claude, "settings.json"))).includes("rtk hook claude"));
-  assert.match(explicit.stdout, /rtk is not on PATH/);
 });
 
 // ---- global mode: the other tools ----
@@ -1112,16 +1082,28 @@ test("the git identity warning is the last thing a run prints, after the closing
   assert.ok(output.indexOf("Start a new session") < output.indexOf("git has no global user.email"), output);
 });
 
-test("a decided --rtk or --codegraph never probes PATH; an undecided one does", async () => {
+test("a decided --codegraph never probes PATH; an undecided one does", async () => {
   const probed = [];
   const probe = (name) => (probed.push(name), true);
   const prompter = { decide: (_key, value) => value, confirm: async (_key, _question, fallback) => fallback };
-  await offerRtk({}, prompter, { rtk: false, yes: false }, probe);
   await offerCodegraph({}, prompter, { codegraph: false }, probe);
   assert.deepEqual(probed, []);
   await offerCodegraph({}, prompter, { codegraph: null }, probe);
-  await offerRtk({}, prompter, { rtk: null, yes: false }, probe);
-  assert.deepEqual(probed, ["codegraph", "rtk"]);
+  assert.deepEqual(probed, ["codegraph"]);
+});
+
+test("the retired --rtk and --no-rtk still parse, add no hook, and an old saved answer is dropped", (t) => {
+  const clone = makeFixtureClone(t);
+  const home = freshDir(t);
+  mkdirSync(join(home, ".config", "agent-config"), { recursive: true });
+  writeJson(answersFile(home), { rtk: true, codegraph: false });
+  for (const flag of ["--rtk", "--no-rtk"]) {
+    const result = claudeHome(clone, home, flag, "--no-optional");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`^${flag} does nothing now`, "m"));
+  }
+  assert.deepEqual(hookCommands(readJson(join(home, ".claude", "settings.json"))), [guardCommand(clone, "claude")]);
+  assert.deepEqual(answers(home), { codegraph: false });
 });
 
 // ---- the weekly dependency-audit nudge ----
@@ -1149,7 +1131,7 @@ test("Claude Code gets the nudge as a SessionStart hook once, beside the user's 
 test("a run without a terminal adds the nudges by default; --no-optional keeps only the mode nudge, a --no-*-nudge leaves its nudge out, and the no is remembered", (t) => {
   const clone = makeFixtureClone(t);
   const byDefault = freshDir(t);
-  assert.equal(claudeHome(clone, byDefault, "--no-rtk", "--no-codegraph").status, 0);
+  assert.equal(claudeHome(clone, byDefault, "--no-codegraph").status, 0);
   assert.deepEqual(sessionStartCommands(readJson(join(byDefault, ".claude", "settings.json"))), [nudgeCommand(clone, "claude"), diskCommand(clone, "claude"), modeCommand(clone, "claude")]);
 
   const core = freshDir(t);
@@ -1157,7 +1139,7 @@ test("a run without a terminal adds the nudges by default; --no-optional keeps o
   assert.deepEqual(readJson(join(core, ".claude", "settings.json")).hooks.SessionStart, [modeEntry(clone)]);
 
   const declined = freshDir(t);
-  assert.equal(claudeHome(clone, declined, "--no-audit-nudge", "--no-disk-nudge", "--no-mode-nudge", "--no-rtk", "--no-codegraph").status, 0);
+  assert.equal(claudeHome(clone, declined, "--no-audit-nudge", "--no-disk-nudge", "--no-mode-nudge", "--no-codegraph").status, 0);
   assert.equal(answers(declined).auditNudge, false);
   assert.equal(answers(declined).diskNudge, false);
   assert.equal(answers(declined).modeNudge, false);
@@ -1218,7 +1200,7 @@ test("--no-audit-nudge takes out only the nudge's own hook from a group the user
   writeJson(join(claude, "settings.json"), { hooks: { SessionStart: [{ matcher: "startup", hooks: [nudgeHook, mine] }, { matcher: "startup", hooks: [nudgeHook] }] } });
   mkdirSync(join(home, ".gemini", "config"), { recursive: true });
   writeJson(join(home, ".gemini", "config", "hooks.json"), { "audit-nudge": { SessionStart: [{ hooks: [{ ...nudgeHook }, { type: "command", command: "./mine.sh" }] }] } });
-  const result = global(clone, home, "--tool", "claude", "--tool", "antigravity", "--no-audit-nudge", "--no-disk-nudge", "--no-mode-nudge", "--no-rtk", "--no-codegraph");
+  const result = global(clone, home, "--tool", "claude", "--tool", "antigravity", "--no-audit-nudge", "--no-disk-nudge", "--no-mode-nudge", "--no-codegraph");
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readJson(join(claude, "settings.json")).hooks.SessionStart, [{ matcher: "startup", hooks: [mine] }]);
   assert.deepEqual(readJson(join(home, ".gemini", "config", "hooks.json"))["audit-nudge"], { SessionStart: [{ hooks: [{ type: "command", command: "./mine.sh" }] }] });
@@ -1242,8 +1224,8 @@ test("--no-audit-nudge keeps Copilot's nudge file when the user added hooks of t
 test("--no-disk-nudge takes out only the disk nudge, everywhere, and records the no", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);
-  assert.equal(global(clone, home, "--no-rtk", "--no-codegraph").status, 0);
-  const result = global(clone, home, "--no-disk-nudge", "--no-rtk", "--no-codegraph");
+  assert.equal(global(clone, home, "--no-codegraph").status, 0);
+  const result = global(clone, home, "--no-disk-nudge", "--no-codegraph");
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(sessionStartCommands(readJson(join(home, ".claude", "settings.json"))), [nudgeCommand(clone, "claude"), modeCommand(clone, "claude")]);
   assert.deepEqual(readJson(join(home, ".cursor", "hooks.json")).hooks.sessionStart, [{ command: nudgeCommand(clone, "cursor"), timeout: 5 }, { command: modeCommand(clone, "cursor"), timeout: 5 }]);
@@ -1253,20 +1235,20 @@ test("--no-disk-nudge takes out only the disk nudge, everywhere, and records the
   assert.equal(antigravity["disk-nudge"], undefined);
   assert.ok(antigravity["audit-nudge"]);
   assert.equal(answers(home).diskNudge, false);
-  assert.equal(global(clone, home, "--no-rtk", "--no-codegraph").status, 0);
+  assert.equal(global(clone, home, "--no-codegraph").status, 0);
   assert.deepEqual(sessionStartCommands(readJson(join(home, ".claude", "settings.json"))), [nudgeCommand(clone, "claude"), modeCommand(clone, "claude")], "the remembered no keeps it out");
 });
 
 test("--no-audit-nudge takes an installed nudge out of every tool's file, keeps the rest, and records the no", (t) => {
   const clone = makeFixtureClone(t);
   const home = freshDir(t);
-  assert.equal(global(clone, home, "--no-rtk", "--no-codegraph").status, 0);
+  assert.equal(global(clone, home, "--no-codegraph").status, 0);
   const claudeSettings = join(home, ".claude", "settings.json");
   assert.deepEqual(sessionStartCommands(readJson(claudeSettings)), [nudgeCommand(clone, "claude"), diskCommand(clone, "claude"), modeCommand(clone, "claude")]);
   const copilotNudge = join(home, ".copilot", "hooks", "audit-nudge.json");
   assert.ok(existsSync(copilotNudge));
 
-  const result = global(clone, home, "--no-audit-nudge", "--no-disk-nudge", "--no-mode-nudge", "--no-rtk", "--no-codegraph");
+  const result = global(clone, home, "--no-audit-nudge", "--no-disk-nudge", "--no-mode-nudge", "--no-codegraph");
   assert.equal(result.status, 0, result.stderr);
   const settings = readJson(claudeSettings);
   assert.equal(settings.hooks.SessionStart, undefined);
@@ -1280,7 +1262,7 @@ test("--no-audit-nudge takes an installed nudge out of every tool's file, keeps 
   assert.ok(antigravity["git-guard"]);
   assert.equal(answers(home).auditNudge, false);
 
-  assert.equal(global(clone, home, "--no-rtk", "--no-codegraph").status, 0);
+  assert.equal(global(clone, home, "--no-codegraph").status, 0);
   assert.equal(readJson(claudeSettings).hooks.SessionStart, undefined, "the remembered no keeps it out");
 });
 
