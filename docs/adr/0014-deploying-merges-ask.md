@@ -9,7 +9,7 @@ ADR 0010 lets an agent with merge autonomy merge its own reviewed PRs without as
 ## Decision
 
 - With merge autonomy, a merge that deploys to production still waits for the user, unless they said merges there may go live: in the session, or in a line of the project's `AGENTS.md` on trunk.
-- The agent finds out whether a merge deploys by reading the workflows and the hosting setup. When those can't settle it, the merge counts as one that deploys.
+- The agent finds out whether a merge deploys by reading the workflows, the hosting setup and the repo's deployments. No sign of a deploy means it deploys nothing; a sign that can't be resolved counts as a deploy.
 - Merges that deploy nothing, or only to a preview or staging environment, are unchanged.
 - The rule is a merge condition in `merge-gate`, so every skill that merges follows it, `guardian` included.
 - A PR that adds, widens or removes that line is the user's to merge, like any PR that changes who may merge.
