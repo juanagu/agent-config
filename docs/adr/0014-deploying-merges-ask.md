@@ -12,6 +12,7 @@ ADR 0010 lets an agent with merge autonomy merge its own reviewed PRs without as
 - The agent finds out whether a merge deploys by reading the workflows and the hosting setup. It doesn't ask.
 - Merges that deploy nothing, or only to a preview or staging environment, are unchanged.
 - The rule is a merge condition in `merge-gate`, so every skill that merges follows it, `guardian` included.
+- A PR that adds, widens or removes that line is the user's to merge, like any PR that changes who may merge.
 
 ## Alternatives
 

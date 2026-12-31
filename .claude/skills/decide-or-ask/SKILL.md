@@ -16,7 +16,7 @@ This skill changes when you ask, not what you may do. It grants no permission, a
 Go through these in order. The first one that settles it ends the search.
 
 1. **Is it still the right step?** Check it against the repo as it is now, not as it was when you planned it. Replace a step that is out of date; don't offer it.
-2. **Has the user already answered?** Look in their messages, the plan, the ADRs, the issue and the standards. A limit they set ("don't merge yet") holds until they lift it, whatever this skill says.
+2. **Has the user already answered?** Look in their messages, the plan, the ADRs, the issue and the standards. A limit they set ("don't merge yet") holds until they lift it, whatever this skill says. For a case under "Ask first", only their explicit yes to that step counts: a plan or an issue that mentions a production run, a purchase or a release hasn't approved it.
 3. **Can you find out?** "Fine, as long as it doesn't deploy" is a check to run, not a question. Read the workflow, the docs or the log.
 4. **Is it under "Ask first" below?** Then ask.
 5. **Do you have permission for it?** See the next section.
@@ -49,7 +49,7 @@ Each of these is yours once you have the permission above and the check holds.
 | Squash-merge a PR and delete its branch | `merge-gate`'s conditions hold, merging deploys nothing to production, and the branch has no commit the PR left out |
 | Merge several PRs | One at a time, in dependency order. If the next one touches the same code, update it and wait for its CI again: green apart is not green together. Run the checks on trunk after the last |
 | Bring a branch up to date with trunk | Its PR is still open. If the PR was already squash-merged, start a new branch from trunk and carry over only the commits trunk lacks |
-| Update a branch that was started from another PR's branch, once that PR is squash-merged | Don't merge trunk into it: trunk holds the parent's work under another commit. Not pushed yet: `git rebase --onto origin/<trunk> <parent's last commit>`. Already pushed: carry its own commits to a new branch and PR, since a rebase would need a force-push. Point an open child PR at trunk before deleting the parent branch |
+| Update a branch that was started from another PR's branch, once that PR is squash-merged | Don't merge trunk into it: trunk holds the parent's work under another commit. Not pushed yet: `git rebase --onto origin/<trunk> <parent's last commit>`. Already pushed: a rebase would need a force-push, so carry its own commits to a new branch. If it has an open PR, open the new one, then close the old one with a link to it, before deleting the parent branch |
 | Resolve a merge conflict | You can tell what each side was for, and tests cover the result. If the two sides want opposite things, ask |
 | Deal with a red CI run | Read the log and fix the cause. Re-run without a fix only once, and only when the failure is outside the change, such as the network or the runner |
 | Repair trunk after your merge broke it | Open the fix or the revert at once, and report it |
