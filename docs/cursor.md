@@ -27,7 +27,7 @@ Restart Cursor or reload the window afterwards: hooks are read on start.
 | Piece | Path | Notes |
 | --- | --- | --- |
 | Standards | `AGENTS.md` | Read from the project root, no frontmatter needed. For path-scoped rules, add `.cursor/rules/*.mdc` in your project; this repo ships none. |
-| Agents | `.cursor/agents/*.md` | `model: inherit`; `readonly: true` on `code-reviewer`. Cursor also reads `.claude/agents/` when both are present; `.cursor/` wins on a name conflict. |
+| Agents | `.cursor/agents/*.md` | `model: inherit`; `readonly: true` on `code-reviewer` and `ui-ux-expert`. Cursor also reads `.claude/agents/` when both are present; `.cursor/` wins on a name conflict. |
 | Skills | `.agents/skills/*/SKILL.md` | Read natively. Type `/` in Agent chat to pick one for a message, or Alt+Enter to apply it as a mode. |
 | Git guard | `.cursor/hooks.json` → `beforeShellExecution` | Project hooks run from the project root. `beforeMCPExecution` runs the same script for the protected-database rule. No matcher: the CLIs under `protectedEnvironments` are named in local config, so the hook runs for every shell command, as it does in the other tools. |
 | Disk-space nudge | `~/.cursor/hooks.json` → `sessionStart` (global install only) | Answers `{"additional_context": …}` when the home drive has under 20 GB free (`AGENT_CONFIG_DISK_MIN_GB` changes it), nothing otherwise. |
@@ -58,3 +58,4 @@ Restart Cursor or reload the window afterwards: hooks are read on start.
 - **Node must be on the `PATH` Cursor sees.** On macOS, apps launched from the Dock do not get your shell's `PATH`; start Cursor from a terminal or install Node where the system finds it. When Node is missing the hook fails open.
 - **Cloud Agents** do not copy `~/.agents/skills`; project-level `.agents/skills/` goes with the repo and works there.
 - **Background agents** inherit all tools; `readonly: true` is what keeps `code-reviewer` from editing.
+- **`ui-ux-expert` can't launch an app here.** Cursor's `readonly` also blocks [state-changing shell commands](https://cursor.com/docs/context/subagents), so it reviews a design and reports live visual QA as `BLOCKED`. For the live pass, have the main Agent follow `agents/ui-ux-expert.md`, or drop `readonly` for that agent in your fork (`scripts/build/targets.mjs`).

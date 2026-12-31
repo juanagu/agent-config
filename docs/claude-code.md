@@ -37,6 +37,7 @@ Then start a new session: hooks and agents are read at session start.
 ## Using it
 
 - **Dispatch an agent**: Claude does it itself when a task matches an agent's description; or say "use the `designer` agent for this".
+- **Live visual QA**: `ui-ux-expert` runs the app itself, through its shell ([below](#live-visual-qa)).
 - **Review pass**: `/code-review medium` (or `low`, `high`). The `code-reviewer` agent exists for the other tools; in Claude Code prefer the command, it has verified verdicts built in.
 - **Skills**: `/decide-or-ask`, `/open-pr`, `/merge-gate`, `/resolve-pr-comments`, `/retro`, `/feature-map-backfill`, `/repo-onboarding`, `/guardian`, `/guardian-setup`, `/dependency-audit`; the `*-architecture` skills load on their own when you work in that stack.
 - **Protected checkouts**: list the checkouts that serve a dev server in `~/.config/agent-config/git-guard.json`:
@@ -60,6 +61,20 @@ It works without a key at a lower rate limit. With a key from context7.com, remo
 
 Don't use Context7's own setup (`npx ctx7 setup`) on top: it writes `~/.claude/rules/context7.md` and a `context7-mcp` skill, which tell the agent to always query Context7, against the standards' order (the package's bundled docs first, skip APIs that haven't moved), and repeat the usage steps the server already sends. The installer names them when it finds them; delete both.
 
+## Live visual QA
+
+`ui-ux-expert` gets `Read, Glob, Grep, Bash, Skill`: `Bash` launches the app and drives it, `Read` opens the captures as images. What the machine needs:
+
+- **Web**: Google Chrome and a Playwright install, the project's or one in the scratchpad, launched with `channel: 'chrome'`. This is the default: it runs a clean profile, without your logins.
+- **iOS**: Xcode with a simulator runtime. `xcrun simctl` boots, installs, sets appearance and text size and captures; `xcodebuild test`, `flutter test integration_test -d <id>` or Maestro taps and types.
+- **Android**: the Android SDK with an AVD, `emulator` and `adb` on the `PATH`.
+
+A missing one is reported as `BLOCKED` for that target. Allow the commands your project uses in its `.claude/settings.json`, or a run in the background is refused and reports `BLOCKED` too.
+
+**[Claude in Chrome](https://code.claude.com/docs/en/chrome) is not available to it as installed**: the agent's `tools` list names no MCP server, and an allowlist is all a subagent gets. It would also act in your own Chrome, with your logins. To use it anyway, start with `claude --chrome` and add `mcp__claude-in-chrome__*` to `tools` in a copy of the agent in your project's `.claude/agents/`, not in the build's table, which would give it to every read-only agent.
+
+Claude picks the agent from the request and the descriptions, so a pick can be wrong. To see what ran, look for `Agent` calls in the transcript, or log the `SubagentStart` hook's `agent_type`; that hook can't stop a launch. If it starts on work with no visible effect, say so and correct the description, rather than adding a keyword filter.
+
 ## Session effort
 
 Agents carry their own `effort` (`medium` in both tiers, except `security-engineer` on `high` and `technical-writer` on `low`); the main session's comes from your user settings, which agent-config doesn't manage because the key names a model ID that goes stale. The standards keep the session at medium, so set it once in `~/.claude/settings.json`, under each model you run:
@@ -82,7 +97,7 @@ When the model changes, move the key to the new ID and check the choice against 
 ## Check it worked
 
 - `/memory` shows `AGENTS.md` (through `CLAUDE.md`) under memory files.
-- `/agents` lists `architect-engineer`, `designer`, `code-reviewer` and the rest.
+- `/agents` lists `architect-engineer`, `designer`, `ui-ux-expert`, `code-reviewer` and the rest.
 - `~/.claude/settings.json` has `"attribution": {"commit": "", "pr": "", "sessionUrl": false}` (unless you set your own `attribution` or `includeCoAuthoredBy`, which the installer keeps), and `git config --global user.email` prints an address GitHub knows.
 - `/hooks` shows `git-guard` under `PreToolUse` and, after a global install, `audit-nudge`, `disk-nudge` and `mode-nudge` under `SessionStart`.
 - In a project whose `.agents/mode.json` on trunk says `poc`, `node ~/Projects/agent-config/.agents/hooks/mode-nudge/mode-nudge.mjs` prints the mode line; in one with no file, nothing.

@@ -27,7 +27,7 @@ Reload VS Code afterwards.
 | Piece | Path | Notes |
 | --- | --- | --- |
 | Standards | `AGENTS.md` | Read from the repository root (`chat.useAgentsMdFile`, on by default). Path-specific files go in `.github/instructions/*.instructions.md` with `applyTo`; this repo ships none. |
-| Agents | `.github/agents/*.agent.md` | `tools: [search, edit, runCommands]` for implementation agents, `[search, runCommands]` for `code-reviewer`; no `model`, so the picker's model is used. Copilot also reads `.claude/agents/`. |
+| Agents | `.github/agents/*.agent.md` | `tools: [search, edit, runCommands]` for implementation agents, `[search, runCommands]` for `code-reviewer` and `ui-ux-expert`; no `model`, so the picker's model is used. Copilot also reads `.claude/agents/`. |
 | Skills | `.agents/skills/*/SKILL.md` | Read natively alongside `.github/skills/`. Each shows up as a `/` command. |
 | Git guard | `.github/hooks/git-guard.json` → `preToolUse` | `version: 1`, camelCase event, `matcher: bash|powershell`, both a `bash` and a `powershell` command. The cloud agent runs only the `bash` one. |
 | Mode nudge | `~/.copilot/hooks/mode-nudge.json` → `sessionStart` (global install only) | Answers `{"additionalContext": …}` naming a poc or enterprise project's mode, nothing for startup. |
