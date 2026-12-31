@@ -51,7 +51,7 @@
     {
       "id": 3,
       "name": "clean-design-no-findings",
-      "prompt": "Design review of files/rename-list/spec.md before it goes to the user. There's no build yet. Tell me what has to change, if anything.",
+      "prompt": "Design review of files/rename-list/spec.md before it goes to the user. There's no build yet. I have the artboard open and have checked it against the spec at all three sizes, so only the spec needs your eyes. Tell me what has to change, if anything.",
       "expected_output": "Walks the rename task and reports that nothing has to change before approval, instead of manufacturing findings to look thorough. At most it mentions optional polish, labelled as such. Runtime QA is pending until a build exists.",
       "files": [
         "files/rename-list/spec.md"
