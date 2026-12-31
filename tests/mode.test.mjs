@@ -306,6 +306,7 @@ test("the nudge names a grant, enterprise's human approval, a bad level and a gr
   const granted = autonomyText(merge, "startup", "origin/main:.agents/mode.json");
   assert.match(granted, /grants the agent merge autonomy \(from origin\/main:\.agents\/mode\.json\): push, open, review and merge its own PRs without asking/);
   assert.match(granted, /merge-gate/);
+  assert.match(granted, /deploys to production still waits for the user/);
   assert.match(granted, /the user's call/);
   assert.doesNotMatch(granted, /human's approval/);
   assert.match(autonomyText(merge, "enterprise", "f"), /still waits for a human's approval/);
