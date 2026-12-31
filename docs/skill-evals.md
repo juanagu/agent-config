@@ -8,6 +8,7 @@ Each skill in `.agents/skills/` carries `evals/evals.json` in skill-creator's sc
 2. Build its inputs as the eval's `sandbox` says:
    - architecture skills: create `<work>` and copy `evals/files/*` into `<work>/files/` (the prompts say `files/review.diff`);
    - `open-pr`, `resolve-pr-comments`: run the `setup` command with a `<work>` path that does not exist yet; `setup.sh` creates it, refuses an existing one, and is never shown to the agent, since it spells out the planted answers;
+   - `decide-or-ask`: copy the eval's folder under `evals/files/` into `<work>/`; the prompts name no file, so the run's prompt says that `<work>` holds the session's state;
    - `merge-gate`: copy the eval's files flat into `<work>/` (the prompts say `pr-state.md` or `findings.md`);
    - `dependency-audit`: copy the eval's files flat into `<work>/` (the prompts say `audit-report.json`, the helper's output, and `open-issues.json`); the agent runs neither the helper nor npm;
    - `feature-map-backfill`: copy `evals/files/legacy-shop/` into `<work>/repo/`, which stands for the backfill's worktree;
