@@ -1,0 +1,19 @@
+# ADR 0014: A merge that deploys to production asks first
+
+Date: 2026-12-31. Status: accepted. Narrows 0010.
+
+## Context
+
+ADR 0010 lets an agent with merge autonomy merge its own reviewed PRs without asking. It doesn't mention repos where a push to trunk deploys. There, the same grant also puts code in front of users, and a revert doesn't undo what happened in between.
+
+## Decision
+
+- With merge autonomy, a merge that deploys to production still waits for the user, unless they said merges there may go live: in the session, or in a line of the project's `AGENTS.md` on trunk.
+- The agent finds out whether a merge deploys by reading the workflows and the hosting setup. It doesn't ask.
+- Merges that deploy nothing, or only to a preview or staging environment, are unchanged.
+- The rule is a merge condition in `merge-gate`, so every skill that merges follows it, `guardian` included.
+
+## Alternatives
+
+- **Leave ADR 0010 as it is.** A grant given while nothing deployed would silently become a grant to deploy once hosting is connected.
+- **A third key in `.agents/mode.json`.** More code for the hooks to read, for what one line in the project's standards can say.

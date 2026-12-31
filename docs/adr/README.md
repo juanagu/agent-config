@@ -17,3 +17,4 @@ One file per decision, with the alternatives it rejected. A new decision gets th
 | [0011](0011-guardian.md) | A `guardian` skill, run with `/loop`, answers a Slack or Teams support channel through its MCP server, files reports as issues, fixes only issues a maintainer labelled, and merges by each repo's own mode and autonomy. |
 | [0012](0012-drop-python-on-azure.md) | Python on Azure Functions is no longer a supported stack: both skills are removed and Fastify is the one backend stack. Supersedes 0006. |
 | [0013](0013-own-skills-only.md) | No third-party skill is installed: the seven in use are replaced by our own, diagrams become Mermaid, and the guard refuses the install commands. |
+| [0014](0014-deploying-merges-ask.md) | With merge autonomy, a merge that deploys to production still waits for the user, unless they said merges there may go live. Narrows 0010. |
