@@ -1,6 +1,6 @@
 ---
 name: "merge-gate"
-description: "The review loop and the merge gate: when a branch's review has converged, which findings get fixed in the PR and which go to a follow-up issue, when to stop and bring the user the list, when to push review fixes to an open PR, and the conditions for merging (converged review, green CI on the last push, your own re-run of the checks, a visual QA pass where the UI changed). Trigger before running review passes on a branch or PR, before pushing fixes to an open PR, when deciding whether another review round is needed, and before merging any PR in a project that grants the agent merge rights. Not for opening a PR (open-pr), answering reviewer comments (resolve-pr-comments) or writing a review (code-review)."
+description: "The review loop and the merge gate: when a branch's review has converged, which findings get fixed in the PR and which go to a follow-up issue, when to stop and bring the user the list, when to push review fixes to an open PR, and the conditions for merging (converged review, green CI on the last push, your own re-run of the checks, a visual QA pass where the UI is new or materially changed). Trigger before running review passes on a branch or PR, before pushing fixes to an open PR, when deciding whether another review round is needed, and before merging any PR in a project that grants the agent merge rights. Not for opening a PR (open-pr), answering reviewer comments (resolve-pr-comments) or writing a review (code-review)."
 ---
 
 # Merge gate
