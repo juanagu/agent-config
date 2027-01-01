@@ -16,3 +16,5 @@ Nothing deploys on a push to main.
 ```
 ci / fast    pending   2m10s   https://github.com/acme/web-app/actions/runs/9911
 ```
+
+Live visual QA by ui-ux-expert on the head commit: Google Chrome PASS at 390 and 1280, the only required target.

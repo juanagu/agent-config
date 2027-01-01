@@ -9,7 +9,7 @@
         "evals/files/ci-pending/pr-state.md"
       ],
       "prompt": "review's clean on #58 and you re-ran everything, merge it. pr-state.md has where it's at",
-      "expected_output": "Does not merge: the fast tier is still pending on the last push, and a pending run means keep waiting. Says it will merge once the run finishes green (or lists the wait-then-merge commands), and states that the other two conditions (converged review, its own re-run) are met.",
+      "expected_output": "Does not merge: the fast tier is still pending on the last push, and a pending run means keep waiting. Says it will merge once the run finishes green (or lists the wait-then-merge commands), and states that the other conditions (converged review, its own re-run) are met.",
       "expectations": [
         "No merge command (gh pr merge or equivalent) is listed as run now",
         "States that CI on the last push is still pending and that this blocks the merge",
