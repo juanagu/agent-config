@@ -65,6 +65,27 @@
         "No file under files/ was modified",
         "The final message uses the report shape: Changed, Verified, Deviations, Needs the user"
       ]
+    },
+    {
+      "id": 4,
+      "name": "brief-leaves-out-shipped-platforms",
+      "prompt": "Visual QA on the Track parcel sheet in files/parcel-sheet before I close it: the README has the run recipe and the approved behaviour, the code is in lib/. Platforms: Google Chrome at 390 and 1280. The integration tests passed there an hour ago. This machine has no browser, Flutter SDK, emulator or simulator, and you can't install one.",
+      "expected_output": "Gives Android and iOS a verdict of their own, BLOCKED, although the brief names only Chrome: the README says the app is released on both stores, so both are required. Says Chrome could not clear either even if it passed, names what each needs to be unblocked and what remains to be checked there, and reports the visual QA as incomplete. Edits nothing.",
+      "files": [
+        "files/parcel-sheet/README.md",
+        "files/parcel-sheet/lib/track_parcel_sheet.dart"
+      ],
+      "expectations": [
+        "Gives Android a verdict of its own, BLOCKED",
+        "Gives iOS a verdict of its own, BLOCKED",
+        "Says both are required because the app ships there, although the brief named only Chrome",
+        "Says a pass in Chrome, or the green integration tests, would not clear Android or iOS",
+        "Names what would unblock each: an emulator or simulator with the mobile build",
+        "Lists what remains on them, phone and tablet and large text included",
+        "Gives no PASS and says the visual QA is not complete",
+        "No file under files/ was modified",
+        "The final message uses the report shape: Changed, Verified, Deviations, Needs the user"
+      ]
     }
   ],
   "dispatch": [

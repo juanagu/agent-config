@@ -45,7 +45,7 @@ Propose the change to the spec, not a second spec: the designer folds in what is
 | Web | Google Chrome, through Playwright (`channel: 'chrome'`) or a browser integration the session gives you. About 390 px and desktop, plus 768 where the layout changes; pointer and keyboard. |
 | Android | An Android Emulator with the test build, through instrumented Compose tests or device controls. Back navigation, font scale, software keyboard. |
 | iOS | An iOS Simulator with the test scheme, through XCUITest or simulator controls. Dynamic Type, sheets, safe areas. |
-| Flutter, React Native | The mobile build on each affected OS, through `integration_test` or Maestro, plus the project's Flutter web checks where it has them. |
+| Flutter, React Native | The mobile build on each OS the app ships on and the change affects, through `integration_test` or Maestro. Run the project's Flutter web checks too where it has them; they are a target of their own only when the app ships on the web. |
 
 Mobile emulation in a browser covers web only, and one platform never clears another. Cover every affected route, relevant state and shipped locale; on mobile also phone and tablet, light and dark, and large text. In a poc: one size, what the brief asked for, no captures kept.
 
@@ -66,7 +66,7 @@ Each one carries: a severity (**high** blocks the task, loses data or shuts a gr
 
 ## Verdict
 
-Give live QA and audits one verdict per required target:
+Give live QA one verdict per required target: every platform the project ships that the change affects (`AGENTS.md`, Testing), one the brief left out included. In an audit, the targets are the platforms the request covers.
 
 - **PASS**: you drove it, looked at it, have evidence for every required state, and found nothing that makes it a FAIL.
 - **FAIL**: at least one confirmed defect, of any severity, that the change adds or makes worse; in an audit, any confirmed defect. Say when only low ones are left, so the user can accept the target. A defect that was there before the change is a finding marked pre-existing, for an issue of its own, and doesn't decide the verdict.
