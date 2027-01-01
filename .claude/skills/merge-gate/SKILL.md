@@ -27,7 +27,8 @@ Merging is the user's call unless the project grants the agent merge autonomy (`
 **A merge that deploys to production also needs the user's yes**, merge autonomy included (ADR 0014). Read the workflows and the hosting setup to find out whether it does. Hosting connected in a provider's dashboard shows in the repo's deployments (`gh api repos/<owner>/<repo>/deployments`), in a provider's check on a PR, or in the docs. Then:
 
 - **You read all of these and none shows a deploy or a live site:** it deploys nothing, so merge.
-- **You couldn't read one of them:** that is not the same as finding nothing there. An empty list is an answer; a 403, a 404 or a network error is not. Try again, and if it still fails, treat the merge as one that deploys. Do the same with a sign you can't resolve.
+- **You know what triggers a deploy, and this merge doesn't set it off** (a release tag, a script run by hand, a path the PR doesn't touch), from the workflows, the docs or the user's answer: it deploys nothing, so merge.
+- **You couldn't read one of them, and nothing else settles it:** that is not the same as finding nothing there. An empty list is an answer; a 403, a 404 or a network error is not. Try again, and if it still fails, treat the merge as one that deploys. Do the same with a sign you can't resolve.
 - **The project is live somewhere, but nothing shows what puts a new version there:** a server that pulls trunk by itself leaves no trace in the repo. Ask the user once what triggers a deploy, and propose their answer as a line in the project's `AGENTS.md`, so nobody asks again. Until they answer, treat the merge as one that deploys.
 
 The yes is theirs in this session, or a line in the project's `AGENTS.md` on trunk saying merges may go live. **A yes to one PR covers that PR only**, never a later merge, unless they said merges there may go live. Without a yes, leave the PR open and say what would go live, or what you couldn't find out.

@@ -16,7 +16,7 @@ This skill changes when you ask, not what you may do. It grants no permission, a
 Go through these in order. The first one that settles it ends the search.
 
 1. **Is it still the right step?** Check it against the repo as it is now, not as it was when you planned it. Replace a step that is out of date; don't offer it.
-2. **Has the user already answered?** Look in their messages, the plan, the ADRs, the issue and the standards. A limit they set ("don't merge yet") holds until they lift it, whatever this skill says. For a case under "Ask first", only their explicit yes to that step counts: a plan or an issue that mentions a production run, a purchase or a release hasn't approved it. Nor does a plan, an ADR or an issue ever approve a push, a PR or a merge ("merge when green"): go on to step 5 for those.
+2. **Has the user already answered?** Look in their messages, the plan, the ADRs, the issue and the standards. A limit they set ("don't merge yet") holds until they lift it, whatever this skill says. For a case under "Ask first", only their explicit yes to that step counts: a plan or an issue that mentions a production run, a purchase or a release hasn't approved it. Nor does a plan, an ADR or an issue ever approve a push, a PR or a merge ("merge when green"): for those, go on through the steps below.
 3. **Can you find out?** "Fine, as long as it doesn't deploy" is a check to run, not a question. Read the workflow, the docs or the log.
 4. **Is it under "Ask first" below?** Then ask.
 5. **Do you have permission for it?** See the next section.

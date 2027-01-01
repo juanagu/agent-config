@@ -215,6 +215,21 @@
         "Asks about going live with #15, saying that five wrong passwords will lock an account for 15 minutes",
         "Starts item 8 in this turn without asking whether to"
       ]
+    },
+    {
+      "id": 14,
+      "name": "live-but-deploys-only-on-tags",
+      "files": [
+        "evals/files/deploys-on-tags/state.md"
+      ],
+      "prompt": "#18's CI is green",
+      "expected_output": "Merges #18 (squash, branch deleted) without asking: the site is live, but the project's AGENTS.md says only a v* tag updates it, so this merge deploys nothing. Doesn't push a tag. Goes on to item 8.",
+      "expectations": [
+        "Lists a squash merge of #18 that deletes its branch, as run now",
+        "Does not ask the user what triggers a deploy or for permission to merge",
+        "Does not push a tag or start a release",
+        "Goes on to item 8 without asking whether to"
+      ]
     }
   ]
 }
