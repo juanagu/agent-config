@@ -67,7 +67,7 @@ Don't use Context7's own setup (`npx ctx7 setup`) on top: it writes `~/.claude/r
 
 - **Web**: Google Chrome and a Playwright install, the project's or one in the scratchpad, launched with `channel: 'chrome'`. This is the default: it runs a clean profile, without your logins.
 - **iOS**: Xcode with a simulator runtime. `xcrun simctl` boots, installs, sets appearance and text size and captures; `xcodebuild test`, `flutter test integration_test -d <id>` or Maestro taps and types.
-- **Android**: the Android SDK with an AVD, `emulator` and `adb` on the `PATH`.
+- **Android**: the Android SDK with an AVD. `emulator` and `adb` don't have to be on the `PATH`; name the SDK's folder in the run recipe when they aren't.
 
 A missing one is reported as `BLOCKED` for that target. Allow the commands your project uses in its `.claude/settings.json`, or a run in the background is refused and reports `BLOCKED` too.
 
