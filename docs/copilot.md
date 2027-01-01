@@ -54,6 +54,7 @@ Reload VS Code afterwards.
 
 ## Gotchas
 
+- **`ui-ux-expert` may not be able to see its captures here.** Its tools are `search` and `runCommands`, and whether either opens an image is not checked. If it can't, it reports live visual QA as `BLOCKED`, as it should: open the captures in the main chat, or add an image-reading tool for that agent in your fork (`scripts/build/targets.mjs`).
 - **The command key in the hook payload.** Copilot's reference types the shell tool's arguments as `unknown`. The adapter reads `toolArgs.command` (camelCase form) and `tool_input.command` (PascalCase form). If a Copilot release sends the command under another key, the hook fails open; to see the payload, add a second entry to `.github/hooks/git-guard.json` that runs `node -e "process.stdin.pipe(require('fs').createWriteStream('/tmp/hook.json'))"` once, read the file, and open an issue with the shape.
 - **Non-zero exits other than timeouts fail closed in `preToolUse`.** The hook catches its own errors and exits 0, so a crash inside it does not block every command; a missing `node` binary would, because the shell exits 127. Keep Node installed where Copilot runs.
 - **Cloud coding agent** reads only `.github/hooks/*.json` and treats `ask` as `deny`; the guard never asks.

@@ -56,7 +56,7 @@ Load the stack's architecture skill for its run and test mechanics, and `web-des
 - **iOS**: 44 × 44 pt targets, Dynamic Type, VoiceOver labels and order, safe areas.
 - **Android**: 48 × 48 dp targets, font scale, TalkBack labels and order, system back, adaptive layouts.
 - **Both**: a visible alternative to every gesture, reduced motion respected, keyboard never covering the action.
-- **Keyboard and assistive technology**: claim they work only after using them. Correct attributes in source are a hypothesis. [VoiceOver needs a physical device](https://developer.apple.com/documentation/accessibility/performing-accessibility-testing-for-your-app): in the iOS Simulator check labels, traits and order through the accessibility tree or an accessibility audit, report that as what you checked, and VoiceOver itself as BLOCKED without a device.
+- **Keyboard and assistive technology**: claim they work only after using them. Correct attributes in source are a hypothesis. [VoiceOver needs a physical device](https://developer.apple.com/documentation/accessibility/performing-accessibility-testing-for-your-app): in the iOS Simulator check labels, traits and order through the accessibility tree or an accessibility audit, report that as what you checked and VoiceOver as not covered. That doesn't change the simulator's verdict, unless the brief requires VoiceOver: then it is a target of its own, BLOCKED without a device.
 
 ## Findings
 
@@ -66,8 +66,8 @@ Each one carries: a severity (**high** blocks the task, loses data or shuts a gr
 
 Give live QA and audits one verdict per required target:
 
-- **PASS**: you drove it, looked at it, and have evidence for every required state.
-- **FAIL**: at least one confirmed defect that the change adds or makes worse; in an audit, any confirmed defect. A defect that was there before the change is a finding marked pre-existing, for an issue of its own, and doesn't decide the verdict.
+- **PASS**: you drove it, looked at it, have evidence for every required state, and found nothing that makes it a FAIL.
+- **FAIL**: at least one confirmed defect, of any severity, that the change adds or makes worse; in an audit, any confirmed defect. Say when only low ones are left, so the user can accept the target. A defect that was there before the change is a finding marked pre-existing, for an issue of its own, and doesn't decide the verdict.
 - **BLOCKED**: a build, browser, emulator, simulator, account, permission or readable capture is missing. Give the exact blocker, what you did check and what remains, then go on with the other targets.
 
 An image you could not open or read is BLOCKED, never PASS. Visual QA is complete only when every required target passes, or the user accepts a failed or blocked one by name; that is never your call. A design review has no runtime verdict: it gives its findings and says runtime QA is pending.
