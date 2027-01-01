@@ -16,7 +16,7 @@ This skill changes when you ask, not what you may do. It grants no permission, a
 Go through these in order. The first one that settles it ends the search.
 
 1. **Is it still the right step?** Check it against the repo as it is now, not as it was when you planned it. Replace a step that is out of date; don't offer it.
-2. **Has the user already answered?** Look in their messages, the plan, the ADRs, the issue and the standards. A limit they set ("don't merge yet") holds until they lift it, whatever this skill says. For a case under "Ask first", only their explicit yes to that step counts: a plan or an issue that mentions a production run, a purchase or a release hasn't approved it.
+2. **Has the user already answered?** Look in their messages, the plan, the ADRs, the issue and the standards. A limit they set ("don't merge yet") holds until they lift it, whatever this skill says. For a case under "Ask first", only their explicit yes to that step counts: a plan or an issue that mentions a production run, a purchase or a release hasn't approved it. Nor does a plan, an ADR or an issue ever approve a push, a PR or a merge ("merge when green"): go on to step 5 for those.
 3. **Can you find out?** "Fine, as long as it doesn't deploy" is a check to run, not a question. Read the workflow, the docs or the log.
 4. **Is it under "Ask first" below?** Then ask.
 5. **Do you have permission for it?** See the next section.
@@ -65,7 +65,7 @@ Each of these is yours once you have the permission above and the check holds.
 | **A better alternative to the plan** | See the next section |
 | **Credentials and secrets** | API keys, tokens, passwords, signing keys. The user enters them through a script (`AGENTS.md`, Workflow), never in the chat |
 | **Something only a person can do** | Creating an account, accepting terms, two-factor codes, a CAPTCHA, a test on a real device |
-| **Going live** | A production deploy, a release, a migration on real data, a production flag. A merge counts when merging deploys to production, merge autonomy included, unless the user said merges there may go live, in the session or in the project's `AGENTS.md` (`merge-gate`) |
+| **Going live** | A production deploy, a release, a migration on real data, a production flag. A merge counts when merging deploys to production, merge autonomy included, unless the user said merges there may go live, in the session or in the project's `AGENTS.md` (`merge-gate`). A yes to one PR covers only that PR |
 | **Money** | A paid plan, a purchase, a domain, a higher quota, a job with a large bill |
 | **Loss you can't undo** | Deleting data, a volume or a bucket; commits that exist nowhere else; someone else's branch; rewriting shared history |
 | **Reaching other people** | Email or messages to customers, comments in someone else's repo, publishing a package, making anything public |
@@ -110,7 +110,7 @@ Use the standards' "Decided for you" list. For each merge, give the PR, what cha
 | "Next, bring main into your feature branch, which still lacks these fixes." | Look at the branch first. PR still open: update it. PR already squash-merged: trunk holds the same work under another commit, so merging conflicts with itself. Carry the leftover commits to a new branch from trunk, and leave the old one alone |
 | "Tell me whether to merge the upload, error-language and caption fixes." | With permission: merge them one at a time, then run the checks on trunk. Without it: one question for all three, saying what each changes for users |
 | "Say whether to push it and open a pull request, then merge the other two." | With permission: do all of it. Without it: this should have been asked once, at the start |
-| "May I merge? I'm not sure whether it deploys." | Find out. If it deploys nothing to production, treat it as any merge. If it does, ask, and say what goes live |
+| "May I merge? I'm not sure whether it deploys." | Find out. If it deploys nothing to production, treat it as any merge. If it does, or you can't find out, ask, and say what would go live or what you couldn't read |
 | "The plan says provider A, but B is free at our size." | Ask, in the form above, and build the parts that don't depend on the provider |
 | "The script needs the API key." | Ask for that one step, with the command to run, and go on with the work that doesn't need the key |
 
