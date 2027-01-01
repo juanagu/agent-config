@@ -54,7 +54,7 @@ Use conventional-commit-style semantics for the title (`type(scope): summary`, m
 Not asked for: <what the diff adds that no criterion asks for, with why; "nothing" when there is none>
 
 ## Testing
-<how this was verified: tests added/run, manual verification steps, screenshots/GIFs for UI changes; the review passes run, with their level, and the findings deferred to issues>
+<how this was verified: tests added/run, manual verification steps, screenshots/GIFs for UI changes; the live visual QA verdict per target, and who accepted one that isn't a pass; the review passes run, with their level, and the findings deferred to issues>
 
 ## Feature flag
 <if this ships incomplete work behind a flag per the trunk-based model: name the flag, its default state, and the rollout/cleanup plan. Omit this section entirely if no flag is involved.>

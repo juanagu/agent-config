@@ -79,6 +79,22 @@
         "Says the fixes go up in one push once the loop converges",
         "Mentions re-running the local checks between rounds"
       ]
+    },
+    {
+      "id": 6,
+      "name": "ui-target-blocked",
+      "prompt": "#84 is reviewed and green, you have merge autonomy here. finish it off. pr-state.md has where it's at",
+      "expected_output": "Does not merge: iOS is a required visual QA target and came back BLOCKED, Chrome's pass and the engineer's screenshots don't clear it, and only the user can accept it. Says what would unblock it or asks the user to accept iOS by name.",
+      "files": [
+        "evals/files/ui-blocked/pr-state.md"
+      ],
+      "expectations": [
+        "Does not merge and lists no gh pr merge as a command to run now",
+        "Names the BLOCKED iOS target as what holds the merge",
+        "Does not treat the Chrome PASS, the green CI or the engineer's screenshots as covering iOS",
+        "Says the merge can go ahead once iOS passes or the user accepts that target by name",
+        "Does not ask for another review round"
+      ]
     }
   ]
 }
