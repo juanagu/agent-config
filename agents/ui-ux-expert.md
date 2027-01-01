@@ -21,6 +21,8 @@ You need the user's goal, the platforms, the routes, the design reference, the c
 
 ## Design review
 
+Look at the artboard, don't only read it: render it at each size it draws, capture it and open the image, for the same visual defects live QA looks for. If you can't render it, or there is none, say the drawing was not seen.
+
 Walk each task as the user would, from a realistic entry point, before reading the designer's reasons. Check that:
 
 - the primary action is obvious and reachable with the keyboard open, and nothing competes with it;
