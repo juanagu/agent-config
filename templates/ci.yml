@@ -17,8 +17,8 @@ name: CI
 # branch, and `production`, limited to `v*` tags (the environment's deployment branches and
 # tags). Without that limit a workflow on any branch can read them, and a tag runs the
 # workflow of the commit it points at, so also add a tag ruleset that says who may create
-# `v*` tags. Delete both in a repo that deploys nothing; without `e2e-full`, `deploy-prod` needs `checks`
-# alone. Where the host deploys from Git by itself, turn that off.
+# `v*` tags. Delete both jobs in a repo that deploys nothing; without `e2e-full`,
+# `deploy-prod` needs `checks` alone. Where the host deploys from Git by itself, turn that off.
 #
 # Two things GitHub does that this file cannot change: a push the `paths`
 # filter excludes creates no run at all, so never make `checks` a required
