@@ -43,7 +43,7 @@ export function autonomyText({ autonomy, invalid }, mode, file, pending = null) 
   const waiting = pending ? `The working tree's .agents/mode.json sets autonomy to ${pending}, but trunk's copy does not: it applies once that change lands on trunk.` : "";
   if (autonomy !== "merge" || mode === "poc") return waiting;
   const human = mode === "enterprise" ? " Enterprise mode still waits for a human's approval on the PR before the merge." : "";
-  const grant = `This project grants the agent merge autonomy (from ${file}): push, open, review and merge its own PRs without asking, through the merge-gate skill, which then files rare-path findings left after its rounds as issues instead of stopping to ask.${human} Granting or removing it is the user's call.`;
+  const grant = `This project grants the agent merge autonomy (from ${file}): push, open, review and merge its own PRs without asking, through the merge-gate skill, which then files rare-path findings left after its rounds as issues instead of stopping to ask. A merge that deploys to production still waits for the user, unless they said merges there may go live.${human} Granting or removing it is the user's call.`;
   return joined(grant, waiting);
 }
 

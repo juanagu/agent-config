@@ -1,0 +1,19 @@
+name: api image
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/api/**'
+      - '!apps/api/**/*.md'
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t registry.example.com/lectern-api:${{ github.sha }} apps/api
+      - run: docker push registry.example.com/lectern-api:${{ github.sha }}
+      - run: ./scripts/roll.sh lectern-api ${{ github.sha }}
+        env:
+          ROLL_TOKEN: ${{ secrets.ROLL_TOKEN }}

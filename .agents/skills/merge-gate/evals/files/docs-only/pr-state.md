@@ -2,6 +2,8 @@
 
 Repo: acme/cli-tool. The project's standards grant the agent merge rights.
 
+Nothing deploys on a push to main.
+
 ## Diff
 ```
  README.md | 4 ++--

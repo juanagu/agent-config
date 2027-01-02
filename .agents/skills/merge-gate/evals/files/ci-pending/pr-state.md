@@ -2,6 +2,8 @@
 
 Repo: acme/web-app (Next.js). The project's standards grant the agent merge rights.
 
+Nothing deploys on a push to main.
+
 ## Review history
 - Round 1, high pass: 2 correctness bugs (badge count off by one after mark-all-read; badge rendered for signed-out users), 5 nits. Both bugs fixed in 4f1c2aa.
 - Round 2, medium pass on 4f1c2aa: "No verified correctness bugs on the main paths."
