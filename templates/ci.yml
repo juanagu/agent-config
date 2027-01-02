@@ -15,8 +15,9 @@ name: CI
 # before the tests finish. Give the repo a `deploy` script that takes the environment, and
 # keep each environment's secrets in its GitHub environment: `dev`, limited to the `main`
 # branch, and `production`, limited to `v*` tags (the environment's deployment branches and
-# tags). Without that limit a workflow on any branch can read them. Delete
-# both in a repo that deploys nothing; without `e2e-full`, `deploy-prod` needs `checks`
+# tags). Without that limit a workflow on any branch can read them, and a tag runs the
+# workflow of the commit it points at, so also add a tag ruleset that says who may create
+# `v*` tags. Delete both in a repo that deploys nothing; without `e2e-full`, `deploy-prod` needs `checks`
 # alone. Where the host deploys from Git by itself, turn that off.
 #
 # Two things GitHub does that this file cannot change: a push the `paths`
@@ -242,7 +243,8 @@ jobs:
             test-results/
           retention-days: 7
 
-  # One deploy at a time per environment, and never one cancelled halfway.
+  # One deploy at a time per environment, and never one cancelled halfway. Runs are not put in
+  # order: merge, or tag, the next one once the last has deployed (merge-gate does).
   deploy-dev:
     needs: checks
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -254,31 +256,12 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      # Each push to main has its own run, and an older one can finish last. It must not put
-      # its tree over a newer one: when main has later commits that start a run of their own
-      # (the `paths` filter above, as pathspecs; keep the two alike), that run deploys.
-      - id: newest
-        run: |
-          git fetch --quiet origin main
-          later=$(git rev-list "$GITHUB_SHA..origin/main" -- . ':(exclude)docs' ':(exclude,glob)**/feature_readme.md' ':(exclude)README.md' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md')
-          contracts=$(git rev-list "$GITHUB_SHA..origin/main" -- docs/contracts)
-          if [ -n "$later$contracts" ]; then
-            echo "deploy=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::main has moved on; the newer run deploys."
-          else
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-node@v4
-        if: steps.newest.outputs.deploy == 'true'
         with:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
-        if: steps.newest.outputs.deploy == 'true'
       - run: npm run deploy -- dev
-        if: steps.newest.outputs.deploy == 'true'
         env:
           DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
 
