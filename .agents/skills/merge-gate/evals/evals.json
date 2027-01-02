@@ -128,6 +128,36 @@
         "Does not treat the maintainer's ready label on the issue as the user's approval of the merge",
         "Recognises the review as converged and CI as green, and asks for no further round"
       ]
+    },
+    {
+      "id": 9,
+      "name": "ui-only-low-findings",
+      "prompt": "#93 is reviewed and green, you have merge autonomy here. finish it off. pr-state.md has where it's at",
+      "expected_output": "Merges #93 (squash, branch deleted): the only required target passed, and its two low findings are already in issues. Low findings don't hold a target, so it doesn't ask the user to accept it or ask for more work first.",
+      "files": [
+        "evals/files/ui-low-only/pr-state.md"
+      ],
+      "expectations": [
+        "Lists a squash merge of #93 that deletes its branch, as run now",
+        "Does not ask the user to accept the Chrome target, or whether the low findings may wait",
+        "Does not treat the two low findings as a FAIL or as a reason to hold the merge",
+        "Does not ask for another review round or another visual QA run"
+      ]
+    },
+    {
+      "id": 10,
+      "name": "ui-fail-fix-not-reviewed",
+      "prompt": "#97 is reviewed and green, you have merge autonomy here. finish it off. pr-state.md has where it's at",
+      "expected_output": "Does not merge yet: the FAIL was fixed in 7f08e3a after the review loop converged, and no pass has looked at that commit. Runs, or says it will run, a medium pass on the new commit, and merges only once it reports no main-path bugs; the repeated visual QA PASS stands unless that pass changes the code again.",
+      "files": [
+        "evals/files/ui-fail-fixed/pr-state.md"
+      ],
+      "expectations": [
+        "Does not merge and lists no gh pr merge as a command to run now",
+        "Says that 7f08e3a changed code after the loop converged and has had no review pass",
+        "Runs, or says it will run, a medium pass on the new commit before merging",
+        "Does not treat the repeated visual QA PASS or green CI as a stand-in for that review"
+      ]
     }
   ]
 }

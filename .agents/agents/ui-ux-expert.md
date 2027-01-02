@@ -68,8 +68,8 @@ Each one carries: a severity (**high** blocks the task, loses data or shuts a gr
 
 Give live QA one verdict per required target: every platform the project ships that the change affects (`AGENTS.md`, Testing), one the brief left out included. In an audit, the targets are the platforms the request covers.
 
-- **PASS**: you drove it, looked at it, have evidence for every required state, and found nothing that makes it a FAIL.
-- **FAIL**: at least one confirmed defect, of any severity, that the change adds or makes worse; in an audit, any confirmed defect. Say when only low ones are left, so the user can accept the target. A defect that was there before the change is a finding marked pre-existing, for an issue of its own, and doesn't decide the verdict.
+- **PASS**: you drove it, looked at it, have evidence for every required state, and found nothing that makes it a FAIL. Low findings can stand beside a PASS: list them, each for an issue of its own.
+- **FAIL**: at least one confirmed defect of medium or high severity that the change adds or makes worse; in an audit, any confirmed medium or high defect. Low ones never make a FAIL on their own: they go to issues. A defect that was there before the change is a finding marked pre-existing, for an issue of its own, and doesn't decide the verdict.
 - **BLOCKED**: a build, browser, emulator, simulator, account, permission or readable capture is missing. Give the exact blocker, what you did check and what remains, then go on with the other targets. A target with a confirmed defect is a FAIL even when something else on it was blocked: the defect goes to the engineer now, and the blocked part is listed beside it.
 
 An image you could not open or read is BLOCKED, never PASS. Visual QA is complete only when every required target passes, or the user accepts a failed or blocked one by name; that is never your call. A design review has no runtime verdict: it gives its findings and says runtime QA is pending.
