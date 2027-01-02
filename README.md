@@ -55,13 +55,14 @@ Requires Node.js 22+ and `git`. Then read the guide for your tool: [Claude Code]
 
 **Modes** ([`AGENTS.md` → Modes](AGENTS.md#modes)). Strictness follows what being wrong costs. **poc** is a throwaway: commits on trunk, no PR, no artboards, unit tests for the core idea only. **startup** is the standards as written, and the default. **enterprise** adds human approval, CODEOWNERS, coverage floors and a security review on every PR. The git guard and a session-start hook enforce the mode, and a poc graduates to startup in one PR ([ADR 0007](docs/adr/0007-modes.md)).
 
-**Agents** ([`agents/`](agents/)). Thirteen specialists, each a Markdown file your tool loads as a subagent or custom agent:
+**Agents** ([`agents/`](agents/)). Fourteen specialists, each a Markdown file your tool loads as a subagent or custom agent:
 
 | Agent | Tier | For |
 | --- | --- | --- |
 | `product-strategist` | judgment | a raw idea into scope, users, priorities and a phased roadmap; no tech opinions |
 | `architect-engineer` | judgment | boundaries and topology, short ADRs, when a change spans layers or introduces a pattern |
 | `designer` | judgment | where a feature lives, new components and UX patterns, tokens; Airbnb as the reference |
+| `ui-ux-expert` | judgment | reviews a new design, then drives the running app and looks at it; UX, accessibility and visual audits; never fixes |
 | `security-engineer` | judgment | security review and threat modelling across the stack |
 | `code-reviewer` | judgment | a review pass over a diff at low, medium or high; verdicts, never fixes |
 | `backend-engineer` | implementation | Fastify APIs and BFFs, MongoDB repositories, BullMQ workers |
@@ -73,7 +74,7 @@ Requires Node.js 22+ and `git`. Then read the guide for your tool: [Claude Code]
 
 They work as a pipeline, each stage only when it applies, and two calls stay yours: the artboard for a new screen before it is built, and the merge, until you grant it:
 
-![The feature pipeline: architect-engineer and designer when they apply, your approval of the artboard, the engineers, qa-engineer, then security-engineer, technical-writer and devops-engineer when they apply, a review pass, the merge gate, and a retro when something slipped](docs/assets/pipeline.svg)
+![The feature pipeline: architect-engineer and designer when they apply, ui-ux-expert's review of a new design, your approval of the artboard, the engineers, qa-engineer, ui-ux-expert driving the running app when the UI changed, then security-engineer, technical-writer and devops-engineer when they apply, a review pass, the merge gate, and a retro when something slipped](docs/assets/pipeline.svg)
 
 Every agent ends with the same four-section report (changed, verified, deviations, needs the user) so the session re-checks claims instead of trusting them. The tier says what a wrong call costs and maps to each tool's model dialect ([ADR 0004](docs/adr/0004-tiers-not-models.md)). Each agent carries behavioural evals and routing cases for its description in `agents/evals/` ([how to run them](docs/agent-evals.md)), so a prompt change is measured against the old one instead of judged by how it reads.
 

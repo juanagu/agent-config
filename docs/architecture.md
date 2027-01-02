@@ -86,7 +86,9 @@ The body is the system prompt, written in the neutral vocabulary of `AGENTS.md`'
 | `effort`, `color` | passed through | dropped | dropped | dropped |
 | `name`, `description` | passed through | passed through | passed through | passed through |
 
-Why tiers and not model names: a model name goes stale in months and means nothing to another tool. A tier says what the call costs when it is wrong (`AGENTS.md`, Agents). `model: inherit` on Cursor and the omission on Copilot mean the agent runs on whatever the user picked; the tier stays in the source's frontmatter, so a user who wants to pin a model edits `scripts/build/targets.mjs` once rather than thirteen files.
+Why tiers and not model names: a model name goes stale in months and means nothing to another tool. A tier says what the call costs when it is wrong (`AGENTS.md`, Agents). `model: inherit` on Cursor and the omission on Copilot mean the agent runs on whatever the user picked; the tier stays in the source's frontmatter, so a user who wants to pin a model edits `scripts/build/targets.mjs` once rather than fourteen files.
+
+`access: read` keeps an agent from editing, not from running: on Claude Code and Copilot it still has a shell, which is how `ui-ux-expert` launches an app and drives it. It also has to open its captures as images: Claude Code's `Read` does, and on Copilot that is unchecked ([copilot.md](copilot.md)). Cursor's `readonly` also refuses state-changing shell commands, so there the expert reviews designs and reports live QA as blocked ([cursor.md](cursor.md#gotchas)). What a project needs for that QA (a browser, an emulator, a simulator, the test runner) comes from the project and the machine; the build grants nothing extra.
 
 ## The git guard: one core, one adapter per tool
 

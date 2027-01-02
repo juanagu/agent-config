@@ -54,7 +54,7 @@ Use conventional-commit-style semantics for the title (`type(scope): summary`, m
 Not asked for: <what the diff adds that no criterion asks for, with why; "nothing" when there is none>
 
 ## Testing
-<how this was verified: tests added/run, manual verification steps, screenshots/GIFs for UI changes; the review passes run, with their level, and the findings deferred to issues>
+<how this was verified: tests added/run, manual verification steps, screenshots/GIFs for UI changes; the live visual QA verdict per target, and who accepted one that isn't a pass; the review passes run, with their level, and the findings deferred to issues>
 
 ## Feature flag
 <if this ships incomplete work behind a flag per the trunk-based model: name the flag, its default state, and the rollout/cleanup plan. Omit this section entirely if no flag is involved.>
@@ -74,7 +74,7 @@ Pull the actual summary/changes from `git log main..HEAD` and `git diff main...H
 - Report the PR URL back to the user.
 
 ### 6. After opening
-- The skill ends here. What remains of the `merge-gate` skill's gate is CI on the last push and your own re-run of the checks; merging is a separate step, taken only where the agent has merge autonomy or merge rights and that gate is met (with autonomy, `merge-gate`'s own section), and otherwise the user's call.
+- The skill ends here. What remains of the `merge-gate` skill's gate is CI on the last push, your own re-run of the checks and, where the UI is new or materially changed, the visual QA verdict on every required target; merging is a separate step, taken only where the agent has merge autonomy or merge rights and that gate is met (with autonomy, `merge-gate`'s own section), and otherwise the user's call.
 
 ## Notes
 - If the user's repo doesn't use `main` as trunk (e.g. `master`, `trunk`), detect the actual default branch via `gh repo view --json defaultBranchRef` rather than assuming.

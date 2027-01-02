@@ -27,7 +27,7 @@ Reload VS Code afterwards.
 | Piece | Path | Notes |
 | --- | --- | --- |
 | Standards | `AGENTS.md` | Read from the repository root (`chat.useAgentsMdFile`, on by default). Path-specific files go in `.github/instructions/*.instructions.md` with `applyTo`; this repo ships none. |
-| Agents | `.github/agents/*.agent.md` | `tools: [search, edit, runCommands]` for implementation agents, `[search, runCommands]` for `code-reviewer`; no `model`, so the picker's model is used. Copilot also reads `.claude/agents/`. |
+| Agents | `.github/agents/*.agent.md` | `tools: [search, edit, runCommands]` for implementation agents, `[search, runCommands]` for `code-reviewer` and `ui-ux-expert`; no `model`, so the picker's model is used. Copilot also reads `.claude/agents/`. |
 | Skills | `.agents/skills/*/SKILL.md` | Read natively alongside `.github/skills/`. Each shows up as a `/` command. |
 | Git guard | `.github/hooks/git-guard.json` → `preToolUse` | `version: 1`, camelCase event, `matcher: bash|powershell`, both a `bash` and a `powershell` command. The cloud agent runs only the `bash` one. |
 | Mode nudge | `~/.copilot/hooks/mode-nudge.json` → `sessionStart` (global install only) | Answers `{"additionalContext": …}` naming a poc or enterprise project's mode, nothing for startup. |
@@ -54,6 +54,7 @@ Reload VS Code afterwards.
 
 ## Gotchas
 
+- **`ui-ux-expert` may not be able to see its captures here.** Its tools are `search` and `runCommands`, and whether either opens an image is not checked. If it can't, it reports live visual QA as `BLOCKED`, as it should: open the captures in the main chat, or add an image-reading tool for that agent in your fork (`scripts/build/targets.mjs`).
 - **The command key in the hook payload.** Copilot's reference types the shell tool's arguments as `unknown`. The adapter reads `toolArgs.command` (camelCase form) and `tool_input.command` (PascalCase form). If a Copilot release sends the command under another key, the hook fails open; to see the payload, add a second entry to `.github/hooks/git-guard.json` that runs `node -e "process.stdin.pipe(require('fs').createWriteStream('/tmp/hook.json'))"` once, read the file, and open an issue with the shape.
 - **Non-zero exits other than timeouts fail closed in `preToolUse`.** The hook catches its own errors and exits 0, so a crash inside it does not block every command; a missing `node` binary would, because the shell exits 127. Keep Node installed where Copilot runs.
 - **Cloud coding agent** reads only `.github/hooks/*.json` and treats `ask` as `deny`; the guard never asks.

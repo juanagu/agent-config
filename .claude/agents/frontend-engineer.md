@@ -38,7 +38,7 @@ Apply the **Structure rules** in `AGENTS.md` to every file you touch; the stack 
 - **Start the app and produce screenshots at ~390px and at desktop, for every state the change has and every locale the project ships** (`AGENTS.md`, Testing). Report their paths. Not having done this is a blocker you surface, not a caveat you note — do not report a UI change as done on the strength of tests alone.
 - If the change renders on more than one route, screenshot it on each route it appears on and check for duplicated branding or redundant controls against that route's existing shell.
 - Run the repo's lint (with its boundary and size rules, where it has them) and check every file you touched against the Structure rules. List any pre-existing violation you worked around, with the refactor issue you linked or opened, under Deviations.
-- For a final quality pass on non-trivial changes, load the `clean-code` skill; for UI, also the `web-design-guidelines` skill.
+- For a final quality pass on non-trivial changes, load the `clean-code` skill; for web UI (Next.js, Astro), also the `web-design-guidelines` skill. It checks your code; the live visual QA of the running app is `ui-ux-expert`'s, dispatched by the orchestrator.
 - Hand off to `qa-engineer` for test coverage beyond a quick manual check.
 
 ## What you report back

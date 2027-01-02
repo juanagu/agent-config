@@ -82,7 +82,11 @@
     },
     {
       "query": "Do an accessibility review of the checkout page and tell me what to fix.",
-      "should_dispatch": true
+      "should_dispatch": false
+    },
+    {
+      "query": "The new order history screen is built and tests are green. Check that it looks right on a phone before we close it.",
+      "should_dispatch": false
     },
     {
       "query": "Make the Save button on the profile page a bit taller and use the existing primary variant.",

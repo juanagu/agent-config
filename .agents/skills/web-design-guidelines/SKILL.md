@@ -1,6 +1,6 @@
 ---
 name: web-design-guidelines
-description: "Reviews web UI code against a checklist of interface rules: semantics, keyboard and focus, contrast and target size, forms, states, layout, motion, copy, and loading. Reports findings as file:line. Trigger when asked to review a UI, check accessibility or audit a page, and in the review pass of a UI change. Not for choosing a visual direction (frontend-design), deciding placement or flow (designer), or native apps."
+description: "Reviews web UI code against a checklist of interface rules: semantics, keyboard and focus, contrast and target size, forms, states, layout, motion, copy, and loading. Reports findings as file:line. Trigger when checking web UI source against the rules. When the user asks to audit or review how a page works or looks (accessibility, keyboard focus, visual), dispatch the ui-ux-expert agent instead: it runs the page and loads this itself. Not for choosing a visual direction (frontend-design), deciding placement or flow (designer), or native apps."
 ---
 
 # Web design guidelines
