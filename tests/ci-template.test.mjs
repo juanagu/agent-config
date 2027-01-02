@@ -190,3 +190,66 @@ test("dev deploys from trunk behind the fast tier, production from a tag behind 
   // A status function in the condition would drop the implicit success() and deploy on red.
   for (const job of [dev, prod]) assert.doesNotMatch(job, /always\(\)|cancelled\(\)|failure\(\)/);
 });
+
+// A clone whose origin has main at a code commit, as a deploy job's checkout sees it.
+function deployClone(t) {
+  const dir = freshDir(t);
+  const origin = join(dir, "origin");
+  const clone = join(dir, "clone");
+  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", env: cleanGitEnv() }).trim();
+  mkdirSync(origin);
+  git(origin, "init", "-q", "-b", "main");
+  const commit = (path) => {
+    mkdirSync(dirname(join(origin, path)), { recursive: true });
+    writeFileSync(join(origin, path), `${Math.random()}`);
+    git(origin, "add", "-A");
+    git(origin, "commit", "-q", "-m", path);
+    return git(origin, "rev-parse", "HEAD");
+  };
+  const first = commit("src/a.ts");
+  git(dir, "clone", "-q", origin, clone);
+  const run = (script, env) => {
+    const output = join(dir, "github-output");
+    writeFileSync(output, "");
+    const result = spawnSync(sh, ["-e", "-c", script], { cwd: clone, encoding: "utf8", env: cleanGitEnv({ GITHUB_OUTPUT: output, ...env }) });
+    return { ...result, deploy: readFileSync(output, "utf8").match(/^deploy=(\w+)$/m)?.[1] ?? null };
+  };
+  return { first, commit, run, git: (...args) => git(origin, ...args) };
+}
+
+test("an older run never deploys over a newer one, and a docs-only commit doesn't hold it back", { skip }, (t) => {
+  const script = literalBlock(jobLines("deploy-dev"), "run");
+  const { first, commit, run } = deployClone(t);
+  const deploys = () => run(script, { GITHUB_SHA: first }).deploy;
+  assert.equal(deploys(), "true", "the tip of main");
+  for (const path of ["docs/plan.md", "src/cart/feature_readme.md", "README.md"]) commit(path);
+  assert.equal(deploys(), "true", "later commits that start no run");
+  commit("docs/contracts/api.json");
+  assert.equal(deploys(), "false", "a contract starts a run");
+  const tip = commit("src/b.ts");
+  assert.equal(deploys(), "false", "a later code commit");
+  assert.equal(run(script, { GITHUB_SHA: tip }).deploy, "true");
+});
+
+test("deploy-dev skips the same paths as the push filter", () => {
+  const filter = lines.slice(lines.indexOf("  push:"), lines.indexOf("  pull_request:"));
+  const ignored = filter.map((line) => line.match(/- '!(.+?)(?:\/\*\*)?'$/)?.[1]).filter(Boolean);
+  const excluded = [...literalBlock(jobLines("deploy-dev"), "run").matchAll(/':\(exclude(?:,glob)?\)([^']+)'/g)].map((match) => match[1]);
+  assert.ok(ignored.length > 0);
+  assert.deepEqual(excluded, ignored);
+});
+
+test("production takes only a vX.Y.Z tag whose commit is on main", { skip }, (t) => {
+  const script = literalBlock(jobLines("deploy-prod"), "run");
+  const { first, commit, run, git } = deployClone(t);
+  assert.equal(run(script, { GITHUB_SHA: first, GITHUB_REF_NAME: "v1.4.0" }).status, 0);
+  for (const name of ["vnext-test", "v1.4", "v1.4.0-rc.1"]) assert.equal(run(script, { GITHUB_SHA: first, GITHUB_REF_NAME: name }).status, 1, name);
+  git("checkout", "-q", "-b", "feat/x");
+  const unmerged = commit("src/x.ts");
+  git("tag", "v1.5.0");
+  const clone = run('git fetch --quiet origin --tags', {});
+  assert.equal(clone.status, 0, clone.stderr);
+  const refused = run(script, { GITHUB_SHA: unmerged, GITHUB_REF_NAME: "v1.5.0" });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /not on main/);
+});

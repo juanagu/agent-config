@@ -74,7 +74,7 @@ Each of these is yours once you have the permission above and the check holds.
 
 | Case | Examples |
 | --- | --- |
-| **A radical change** | A new service, database, provider or framework; rewriting a part that works; changing a contract others depend on; reversing an ADR or a decision in the plan; dropping a feature or an acceptance criterion |
+| **A radical change** | A new service, database, provider or framework the approved work doesn't call for (raising in dev one that it does is under "Permission"); rewriting a part that works; changing a contract others depend on; reversing an ADR or a decision in the plan; dropping a feature or an acceptance criterion |
 | **A better alternative to the plan** | See the next section |
 | **Credentials and secrets** | API keys, tokens, passwords, signing keys. The user enters them through a script (`AGENTS.md`, Workflow), never in the chat |
 | **Something only a person can do** | Creating an account, accepting terms, two-factor codes, a CAPTCHA, a test on a real device |
