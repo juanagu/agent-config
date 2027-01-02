@@ -177,3 +177,16 @@ test("an endpoint that recovers is retried; one that stays down is a warning, no
 test("checks runs the feature map's check where the repo has the script", () => {
   assert.match(jobLines("checks").join("\n"), /- run: node scripts\/feature-map\.mjs --check\n\s+if: hashFiles\('scripts\/feature-map\.mjs'\) != ''/);
 });
+
+test("dev deploys from trunk behind the fast tier, production from a tag behind the full one", () => {
+  const dev = jobLines("deploy-dev").join("\n");
+  assert.match(dev, /^ {4}needs: checks$/m);
+  assert.match(dev, /^ {4}if: .*github\.ref == 'refs\/heads\/main'/m);
+  assert.match(dev, /^ {4}environment: dev$/m);
+  const prod = jobLines("deploy-prod").join("\n");
+  assert.match(prod, /^ {4}needs: \[checks, e2e-full\]$/m);
+  assert.match(prod, /^ {4}if: .*startsWith\(github\.ref, 'refs\/tags\/v'\)/m);
+  assert.match(prod, /^ {4}environment: production$/m);
+  // A status function in the condition would drop the implicit success() and deploy on red.
+  for (const job of [dev, prod]) assert.doesNotMatch(job, /always\(\)|cancelled\(\)|failure\(\)/);
+});

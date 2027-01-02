@@ -24,7 +24,7 @@ A guardian session watches the repos and the support channel its config names, u
 - `support.provider`: `slack`, `teams` (with `team` and `channel` ids) or `none`. Workspace, team and channel ids are not secrets. Tokens never go in this file.
 - `support.external`: `true` when the channel has guests or is shared with another organization (Slack Connect, Teams shared channels). Then answers come only from the docs of public repos.
 
-Round state goes in `~/.config/agent-config/guardian/<config folder name>.json`, never in a repo: the last message read in the channel, the id (`ts`) of every message the guardian posted, every label it added (repo, issue, label), and every thread whose fix is merged but not yet released (repo, issue, merge commit).
+Round state goes in `~/.config/agent-config/guardian/<config folder name>.json`, never in a repo: the last message read in the channel, the id (`ts`) of every message the guardian posted, and every label it added (repo, issue, label).
 
 ## First round: check the setup
 
@@ -53,7 +53,7 @@ The server acts with the user's own token, so the guardian's replies appear in t
    - The issue needs a choice only the user can make (a visible choice, scope nobody wrote down): comment the question, label it `needs-user`, drop the claim, and take the next issue in the next round.
    - Keep `guardian:working` while its PR is open; step 2 of a later round settles it once the PR merges or closes.
    - The PR's description says `Closes #<n>`, but step 2 still closes the issue itself on merge: GitHub closes it only for a merge into the default branch.
-4. **Close the loop.** For an issue that links a thread: reply there when its PR opens, and again when it merges (what changed, in a sentence, and the PR's link). Where a merge reaches only dev (`AGENTS.md`, Workflow), the person who reported it can't see the fix yet: say it is merged and comes with the next release, keep the thread in the round state, and say it is fixed in the round that finds a release tag holding that commit deployed to production. When `support.external` is true and the repo is private, only that it is being worked on, then that it comes with the next release where that applies, then that it is fixed: no link, no description.
+4. **Close the loop.** For an issue that links a thread: reply there when its PR opens, and again when it merges (what changed, in a sentence, and the PR's link). Where the merge doesn't reach production by itself (`AGENTS.md`, Workflow), the person who reported it can't see the fix yet: say it is merged and comes with the next release, never that it is fixed. When `support.external` is true and the repo is private, only that it is being worked on, then that it is fixed or comes with the next release, whichever is true: no link, no description.
 5. **Report** the round in one line to the session: messages answered, issues filed, the issue worked and its PR, anything waiting for the user. Then let the loop set the next wait: a few minutes while there is work, 20 to 30 when the round found nothing.
 
 ## Stop
