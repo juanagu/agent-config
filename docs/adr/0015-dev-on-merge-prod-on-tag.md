@@ -8,11 +8,12 @@ The standards said that work is trunk-based and that releases are tags, but not 
 
 ## Decision
 
-- Work happens on short feature branches. Each merge to trunk deploys to dev after the fast tier is green; nothing else updates dev.
+- Work happens on short feature branches. Each merge to trunk that changes what runs deploys to dev after the fast tier is green; a docs-only merge, which runs no CI, deploys nothing. Nothing else updates dev.
 - A `vX.Y.Z` tag on trunk deploys to production after that tag's full run is green. The agent pushes one only when the user asks for that release.
 - There is no staging environment.
 - Dev has its own database and secrets, never production's or a copy of real data.
-- A merge that publishes to dev needs no yes beyond the permission to merge. It is finished when dev runs the merged commit and the change was exercised there; a broken dev is fixed or reverted before the next merge.
+- A merge that publishes to dev needs no yes beyond the permission to merge. The user can give that permission in the session, for a whole job. The merge is finished when dev runs the merged commit, or a later one, and the change was exercised there; a broken dev is fixed or reverted before the next merge.
+- `guardian` tells whoever reported a bug that it is fixed only once production has it.
 - A repo that deploys another way keeps its own rule, and ADR 0014 covers its merges, until a PR of its own moves it.
 
 ## Alternatives
