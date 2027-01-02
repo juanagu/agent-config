@@ -159,7 +159,7 @@ test("the service-repo instructions leave only npm-audit on the weekly schedule"
   const header = lines.slice(0, lines.findIndex((line) => line.startsWith("on:"))).join(" ").replace(/#\s*/g, "").replace(/\s+/g, " ");
   assert.match(header, /A service repo .* delete, together, .* the `e2e-full` and `report-full-tier` jobs, and give `checks` `if: github\.event_name != 'schedule'`, so only `npm-audit` runs on the `schedule` trigger you keep/);
   assert.ok(!jobLines("checks").some((line) => /^ {4}if:/.test(line)), "checks itself still runs weekly where the full tier reports for it");
-  assert.ok(jobLines("report-full-tier").some((line) => line.includes("needs: [checks, e2e-full]")), "in a web repo a red weekly checks still reports");
+  assert.ok(jobLines("report-full-tier").some((line) => line.includes("needs: [checks, e2e-full, deploy-prod]")), "in a web repo a red weekly checks still reports, and so does a failed production deploy");
 });
 
 test("an endpoint that recovers is retried; one that stays down is a warning, not a failure", { skip }, (t) => {
