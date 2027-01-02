@@ -1,0 +1,22 @@
+# ADR 0015: A merge to trunk publishes to dev, a tag publishes to production
+
+Date: 2027-01-02. Status: accepted.
+
+## Context
+
+The standards said that work is trunk-based and that releases are tags, but not what a merge publishes. An agent with permission to merge had to work it out in each repo (ADR 0014), and nobody had to look at the result once it was deployed.
+
+## Decision
+
+- Work happens on short feature branches. Each merge to trunk deploys to dev after the fast tier is green; nothing else updates dev.
+- A `vX.Y.Z` tag on trunk deploys to production after that tag's full run is green. The agent pushes one only when the user asks for that release.
+- There is no staging environment.
+- Dev has its own database and secrets, never production's or a copy of real data.
+- A merge that publishes to dev needs no yes beyond the permission to merge. It is finished when dev runs the merged commit and the change was exercised there; a broken dev is fixed or reverted before the next merge.
+- A repo that deploys another way keeps its own rule, and ADR 0014 covers its merges, until a PR of its own moves it.
+
+## Alternatives
+
+- **A staging environment between dev and production.** One more environment to keep alike and pay for; the tag's full run is the gate before production.
+- **Production on every merge, behind flags.** Faster, but it puts every merge an agent makes in front of users.
+- **Long-lived `develop` and `release` branches.** They drift from trunk, and what was tested isn't what ships.

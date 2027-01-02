@@ -35,6 +35,8 @@ The yes is theirs in this session, or a line in the project's `AGENTS.md` on tru
 
 Then squash-merge and delete the branch. While another open PR is based on it (`gh pr list --base <branch>`), merge without deleting it, and delete it once that PR has moved to trunk.
 
+**Where the merge publishes to dev** (`AGENTS.md`, Workflow), it isn't finished until dev runs it: wait for the deploy, confirm dev serves the merged commit, and exercise what the PR changed there. If the deploy fails or dev is broken, the fix or the revert comes before any other merge.
+
 ## With merge autonomy
 
 The session-start hook says when the project grants it in `.agents/mode.json`; for a repo the session didn't start in (a guardian's), read the file as committed on origin's trunk (`git fetch`, then `git show origin/<trunk>:.agents/mode.json`), never the working tree's, and resolve it as the hook does: a valid `mode` is the mode; a file with no `mode` takes the machine's default from `~/.config/agent-config/mode.json` (startup when that is missing or broken), enterprise included; a `mode` that is not a mode means startup, or the machine's enterprise, and grants nothing; no file at all grants nothing. A grant of merge rights in the project's standards (the agent-config repo's, for one) runs this section too. Then the agent runs this whole skill and merges without asking, except a merge that deploys to production (above):

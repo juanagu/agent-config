@@ -32,7 +32,7 @@ Run it from the main session, in the folder that holds the project's clones; it 
 8. **Merge autonomy, repo by repo.** Show each repo's grant as committed on origin's trunk (`AGENTS.md`, Modes; ADR 0010), and ask in which ones the guardian should merge its own PRs. Explain the cost: a PR it reviewed merges with no person looking. For each repo whose answer changes, open a PR that sets `"autonomy"` in its `.agents/mode.json`, keeping its `mode` (or writing `{ "autonomy": "merge" }` alone, which leaves the mode to the machine), through `open-pr`. Never merge it: a PR that changes who may merge is always the user's. In an enterprise repo, say a human's approval is still needed for every merge. In a repo where merging deploys to production, say that those merges wait for the user unless its `AGENTS.md` says merges may go live (ADR 0014).
 9. **The MCP server.** Check that its tools are in this session's tool list. When they are not, walk the user through installing it (below) and stop there: tools load when a session starts, so the test read waits for a new one, which runs this skill again.
 10. **A test read.** Read the channel's latest message once. A permission error means a scope is missing: say which.
-11. **How to start.** In this folder, `/loop /guardian` (on Claude Code; the session has to stay open). Name what is still waiting: an MCP sign-in, the autonomy PRs to merge.
+11. **Start it.** Offer to start it now, and on a yes do it yourself: `/loop /guardian` from this folder (on Claude Code; the session has to stay open). Tell the user to type it only when a new session is needed first. Name what is still waiting: an MCP sign-in, the autonomy PRs to merge.
 
 ## Installing the Slack MCP server
 
