@@ -18,3 +18,4 @@ One file per decision, with the alternatives it rejected. A new decision gets th
 | [0012](0012-drop-python-on-azure.md) | Python on Azure Functions is no longer a supported stack: both skills are removed and Fastify is the one backend stack. Supersedes 0006. |
 | [0013](0013-own-skills-only.md) | No third-party skill is installed: the seven in use are replaced by our own, diagrams become Mermaid, and the guard refuses the install commands. |
 | [0014](0014-deploying-merges-ask.md) | With merge autonomy, a merge that deploys to production still waits for the user, unless they said merges there may go live. Narrows 0010. |
+| [0015](0015-dev-on-merge-prod-on-tag.md) | Every merge to trunk deploys to dev and a `vX.Y.Z` tag deploys to production, with no staging; the agent tags only when the user asks for that release. |

@@ -159,7 +159,7 @@ test("the service-repo instructions leave only npm-audit on the weekly schedule"
   const header = lines.slice(0, lines.findIndex((line) => line.startsWith("on:"))).join(" ").replace(/#\s*/g, "").replace(/\s+/g, " ");
   assert.match(header, /A service repo .* delete, together, .* the `e2e-full` and `report-full-tier` jobs, and give `checks` `if: github\.event_name != 'schedule'`, so only `npm-audit` runs on the `schedule` trigger you keep/);
   assert.ok(!jobLines("checks").some((line) => /^ {4}if:/.test(line)), "checks itself still runs weekly where the full tier reports for it");
-  assert.ok(jobLines("report-full-tier").some((line) => line.includes("needs: [checks, e2e-full]")), "in a web repo a red weekly checks still reports");
+  assert.ok(jobLines("report-full-tier").some((line) => line.includes("needs: [checks, e2e-full, deploy-prod]")), "in a web repo a red weekly checks still reports, and so does a failed production deploy");
 });
 
 test("an endpoint that recovers is retried; one that stays down is a warning, not a failure", { skip }, (t) => {
@@ -176,4 +176,53 @@ test("an endpoint that recovers is retried; one that stays down is a warning, no
 
 test("checks runs the feature map's check where the repo has the script", () => {
   assert.match(jobLines("checks").join("\n"), /- run: node scripts\/feature-map\.mjs --check\n\s+if: hashFiles\('scripts\/feature-map\.mjs'\) != ''/);
+});
+
+test("dev deploys from trunk behind the fast tier, production from a tag behind the full one", () => {
+  const dev = jobLines("deploy-dev").join("\n");
+  assert.match(dev, /^ {4}needs: checks$/m);
+  assert.match(dev, /^ {4}if: .*github\.ref == 'refs\/heads\/main'/m);
+  assert.match(dev, /^ {4}environment: dev$/m);
+  const prod = jobLines("deploy-prod").join("\n");
+  assert.match(prod, /^ {4}needs: \[checks, e2e-full\]$/m);
+  assert.match(prod, /^ {4}if: .*startsWith\(github\.ref, 'refs\/tags\/v'\)/m);
+  assert.match(prod, /^ {4}environment: production$/m);
+  // A status function in the condition would drop the implicit success() and deploy on red.
+  for (const job of [dev, prod]) assert.doesNotMatch(job, /always\(\)|cancelled\(\)|failure\(\)/);
+});
+
+// A clone whose origin has main at a code commit, as a deploy job's checkout sees it.
+function deployClone(t) {
+  const dir = freshDir(t);
+  const origin = join(dir, "origin");
+  const clone = join(dir, "clone");
+  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", env: cleanGitEnv() }).trim();
+  mkdirSync(origin);
+  git(origin, "init", "-q", "-b", "main");
+  const commit = (path) => {
+    mkdirSync(dirname(join(origin, path)), { recursive: true });
+    writeFileSync(join(origin, path), `${Math.random()}`);
+    git(origin, "add", "-A");
+    git(origin, "commit", "-q", "-m", path);
+    return git(origin, "rev-parse", "HEAD");
+  };
+  const first = commit("src/a.ts");
+  git(dir, "clone", "-q", origin, clone);
+  const run = (script, env) => spawnSync(sh, ["-e", "-c", script], { cwd: clone, encoding: "utf8", env: cleanGitEnv(env) });
+  return { first, commit, run, git: (...args) => git(origin, ...args) };
+}
+
+test("production takes only a vX.Y.Z tag whose commit is on main", { skip }, (t) => {
+  const script = literalBlock(jobLines("deploy-prod"), "run");
+  const { first, commit, run, git } = deployClone(t);
+  assert.equal(run(script, { GITHUB_SHA: first, GITHUB_REF_NAME: "v1.4.0" }).status, 0);
+  for (const name of ["vnext-test", "v1.4", "v1.4.0-rc.1"]) assert.equal(run(script, { GITHUB_SHA: first, GITHUB_REF_NAME: name }).status, 1, name);
+  git("checkout", "-q", "-b", "feat/x");
+  const unmerged = commit("src/x.ts");
+  git("tag", "v1.5.0");
+  const clone = run('git fetch --quiet origin --tags', {});
+  assert.equal(clone.status, 0, clone.stderr);
+  const refused = run(script, { GITHUB_SHA: unmerged, GITHUB_REF_NAME: "v1.5.0" });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /not on main/);
 });

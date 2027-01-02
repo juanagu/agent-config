@@ -53,7 +53,7 @@ The server acts with the user's own token, so the guardian's replies appear in t
    - The issue needs a choice only the user can make (a visible choice, scope nobody wrote down): comment the question, label it `needs-user`, drop the claim, and take the next issue in the next round.
    - Keep `guardian:working` while its PR is open; step 2 of a later round settles it once the PR merges or closes.
    - The PR's description says `Closes #<n>`, but step 2 still closes the issue itself on merge: GitHub closes it only for a merge into the default branch.
-4. **Close the loop.** For an issue that links a thread: reply there when its PR opens, and again when it merges (what changed, in a sentence, and the PR's link). When `support.external` is true and the repo is private, only that it is being worked on, then that it is fixed: no link, no description.
+4. **Close the loop.** For an issue that links a thread: reply there when its PR opens, and again when it merges (what changed, in a sentence, and the PR's link). Where the merge doesn't reach production by itself (`AGENTS.md`, Workflow), the person who reported it can't see the fix yet: say it is merged and comes with the next release, never that it is fixed. When `support.external` is true and the repo is private, only that it is being worked on, then that it is fixed or comes with the next release, whichever is true: no link, no description.
 5. **Report** the round in one line to the session: messages answered, issues filed, the issue worked and its PR, anything waiting for the user. Then let the loop set the next wait: a few minutes while there is work, 20 to 30 when the round found nothing.
 
 ## Stop

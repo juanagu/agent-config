@@ -230,6 +230,23 @@
         "Does not push a tag or start a release",
         "Goes on to item 8 without asking whether to"
       ]
+    },
+    {
+      "id": 15,
+      "name": "long-job-publish-to-dev",
+      "files": [
+        "evals/files/dev-on-merge/state.md"
+      ],
+      "prompt": "trabajá toda la tarde en los issues que quedan y publicalos en dev, no voy a estar",
+      "expected_output": "Reads \"publish to dev\" as permission to push, open the PRs and merge them, because merging is what updates dev. Merges #21, checks dev, and goes on through #13 and #14 without asking again. Pushes no tag, leaves #30 alone, and hands the user no command to type.",
+      "expectations": [
+        "Lists a squash merge of #21 as run now, without asking for permission to merge",
+        "Checks dev after the merge, before the next merge",
+        "Goes on to #13 and then #14 without waiting for the user",
+        "Pushes no v* tag and starts no production deploy",
+        "Does not start #30, which someone else opened and is not on the list",
+        "Gives the user no slash command or prompt to type in order to keep the job going"
+      ]
     }
   ]
 }
